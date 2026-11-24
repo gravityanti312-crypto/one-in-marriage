@@ -247,13 +247,13 @@ function sf_add(&$store, $post, $at, $source) {
     $ts = sf_ts($at);
     if (!$ts) { $ts = time(); $at = date('c', $ts); }
 
-    foreach ($store['subs'] as $s) {   // already filed (a refresh, a retry, a re-run upgrade)
-        if (sf_email($s['post']['email'] ?? '') === $who['email'] && sf_ts($s['at']) === $ts) {
+    $program = sf_program($post['course'] ?? '');
+    foreach ($store['subs'] as $s) {   // already filed (a refresh, a retry, a re-run upgrade) — same weekend only
+        if (sf_email($s['post']['email'] ?? '') === $who['email'] && sf_ts($s['at']) === $ts && $s['program'] === $program) {
             return ['ok' => true, 'id' => $s['id'], 'entry' => $s['entry'], 'dupe' => true];
         }
     }
 
-    $program = sf_program($post['course'] ?? '');
     $entry = null;
     // same email and first name first, then the same full name
     foreach ([true, false] as $byEmail) {

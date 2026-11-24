@@ -239,10 +239,27 @@ function operator_auth($pw) {
     if (!is_string($pw) || $pw === '' || !hash_equals($PASSWORD, $pw)) { usleep(600000); fail('That password isn\'t right.', 403); }
 }
 function link_for($c, $slot) { return $c['id'] . $c['keys'][$slot]; }
+
+/* ---------- weekends ----------
+   Each game belongs to one weekend (program), so the December and February
+   couples stay apart on the admin page. The list comes from weekends.php
+   (which reads the survey's course picker). Games made before weekends were
+   tracked belong to the first weekend. Only admin actions load it, so a
+   missing weekends.php can never stop a couple playing. */
+function load_weekends() {
+    foreach ([__DIR__, dirname(__DIR__)] as $dir) if (is_file($dir . '/weekends.php')) { require_once $dir . '/weekends.php'; return; }
+    fail('The admin page needs weekends.php on the server. Upload it next to mission-api.php.', 503);
+}
+function program_of($c) { $p = trim((string)($c['program'] ?? '')); return $p !== '' ? $p : OIM_FIRST_WEEKEND; }
+function clean_program($s) {
+    $w = oim_weekend_find((string)$s);
+    if ($w === '') fail('Choose which weekend this couple is in.');
+    return $w;
+}
 function summary($c) {
     $d = day_info($c);
     $graded = count($c['grades']);
-    return ['id' => $c['id'], 'title' => $c['title'], 'names' => $c['names'], 'created' => $c['created'], 'gameRef' => $c['gameRef'],
+    return ['id' => $c['id'], 'title' => $c['title'], 'names' => $c['names'], 'created' => $c['created'], 'gameRef' => $c['gameRef'], 'program' => program_of($c),
         'settings' => $c['settings'], 'startDate' => $c['startDate'],
         'committed' => ['partner_a' => !empty($c['commits']['partner_a']) && $c['commits']['partner_a']['startDate'] === $c['startDate'],
                         'partner_b' => !empty($c['commits']['partner_b']) && $c['commits']['partner_b']['startDate'] === $c['startDate']],
@@ -312,13 +329,15 @@ function survey_couples() {
     if (!is_array($store)) return [];
     $match = sf_match($store); $active = sf_active($store); $files = sf_file_names($store, $match);
     $games = [];
-    foreach (glob(md_dir('couples') . '/*.json') ?: [] as $f) { $g = json_decode((string)file_get_contents($f), true); if (!empty($g['emails'])) $games[] = array_values(array_filter((array)$g['emails'])); }
+    // A survey couple "has a game" only if a game for the same two emails exists
+    // for the SAME weekend — a couple who comes back in February needs a new one.
+    foreach (glob(md_dir('couples') . '/*.json') ?: [] as $f) { $g = json_decode((string)file_get_contents($f), true); if (!empty($g['emails'])) $games[] = ['emails' => array_values(array_filter((array)$g['emails'])), 'program' => oim_weekend_key(program_of($g))]; }
     $out = [];
     foreach ($match as $program => $grp) {
         foreach ($grp['couples'] as $cp) {
             $A = sf_who($active[$cp['a']]['post']); $B = sf_who($active[$cp['b']]['post']);
             $has = false;
-            foreach ($games as $em) if (in_array($A['email'], $em, true) && in_array($B['email'], $em, true)) $has = true;
+            foreach ($games as $gm) if ($gm['program'] === oim_weekend_key($program) && in_array($A['email'], $gm['emails'], true) && in_array($B['email'], $gm['emails'], true)) $has = true;
             $out[] = ['program' => $program, 'a' => ['first' => $A['first'], 'last' => $A['last'], 'email' => $A['email'], 'at' => $active[$cp['a']]['at']],
                 'b' => ['first' => $B['first'], 'last' => $B['last'], 'email' => $B['email'], 'at' => $active[$cp['b']]['at']],
                 'file' => $files['couple'][$cp['a']] ?? '', 'hasGame' => $has];
@@ -368,16 +387,18 @@ if ($action === 'load' || $action === 'act') {
 
 if (strpos($action, 'admin_') === 0) {
     operator_auth($in['pw'] ?? '');
+    load_weekends();
     switch ($action) {
         case 'admin_login': out(['ok' => true]);
         case 'admin_list':
             $list = [];
             foreach (glob(md_dir('couples') . '/*.json') ?: [] as $f) { $c = json_decode((string)file_get_contents($f), true); if (is_array($c) && isset($c['id'])) $list[] = summary($c); }
             usort($list, function ($a, $b) { return strcmp($b['created'], $a['created']); });
-            out(['ok' => true, 'couples' => $list]);
+            out(['ok' => true, 'couples' => $list, 'programs' => oim_weekends()]);
         case 'admin_create':
             $na = clip($in['names']['partner_a'] ?? '', 30); $nb = clip($in['names']['partner_b'] ?? '', 30);
             if ($na === '' || $nb === '') fail('Add both first names.');
+            $program = clean_program($in['program'] ?? '');
             $g = isset($in['game']) && $in['game'] !== null ? clean_game($in['game']) : null;
             $id = bin2hex(random_bytes(6));
             $c = array_merge(blank_state(), [
@@ -385,6 +406,7 @@ if (strpos($action, 'admin_') === 0) {
                 'title' => $g ? clip($g['title'] ?? 'Mission Control', 120) : BUILTIN_TITLE,
                 'gameRef' => $g ? 'file' : 'builtin', 'gameHash' => null,
                 'names' => ['partner_a' => $na, 'partner_b' => $nb],
+                'program' => $program,
                 'settings' => array_merge(settings_from($in, $g), ['tz' => 'America/Denver']),
                 'keys' => ['partner_a' => bin2hex(random_bytes(16)), 'partner_b' => bin2hex(random_bytes(16))],
                 'team' => $g ? clip($g['team']['name'] ?? '', 60) : '',
@@ -400,7 +422,9 @@ if (strpos($action, 'admin_') === 0) {
         case 'admin_update':
             $id = (string)($in['id'] ?? '');
             if (!read_couple($id)) fail('That couple was not found.', 404);
-            $c = with_couple($id, function (&$c) use ($in) {
+            $program = array_key_exists('program', $in) ? clean_program($in['program']) : null;
+            $c = with_couple($id, function (&$c) use ($in, $program) {
+                if ($program !== null) $c['program'] = $program;
                 if (isset($in['names'])) foreach (SLOTS as $s) { $v = clip($in['names'][$s] ?? '', 30); need($v !== '', 'Names can\'t be empty.'); $c['names'][$s] = $v; }
                 if (isset($in['emails'])) foreach (SLOTS as $s) { $raw = trim((string)($in['emails'][$s] ?? '')); $v = clean_email($raw); need($raw === '' || $v !== '', 'Check the email address for ' . $c['names'][$s] . '.'); $c['emails'][$s] = $v; }
                 if (array_key_exists('target', $in)) { need(!started($c), 'The target is fixed once both partners have committed.'); $c['settings'] = array_merge($c['settings'], settings_from($in, null)); }

@@ -72,6 +72,11 @@ details summary{cursor:pointer;font-weight:700;color:var(--sage-deep);margin-top
 .tabs{display:flex;gap:8px;margin-top:20px;flex-wrap:wrap}
 .tabs button{border:1.5px solid var(--line);background:#fff;border-radius:999px;padding:8px 16px;font-weight:700;cursor:pointer}
 .tabs button[aria-pressed=true]{background:var(--night);border-color:var(--night);color:#f3ecdc}
+.wkbar{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;align-items:center}
+.wkbar button{border:1.5px solid var(--line);background:#fff;border-radius:999px;padding:6px 13px;font-weight:700;font-size:14px;cursor:pointer}
+.wkbar button[aria-pressed=true]{background:var(--sage);border-color:var(--sage);color:#fff}
+.wkhead{margin:24px 0 2px;font-size:19px}
+.wkhead small{font-family:inherit;font-weight:600;font-size:14px;color:var(--muted)}
 </style>
 </head>
 <body>
@@ -84,6 +89,8 @@ details summary{cursor:pointer;font-weight:700;color:var(--sage-deep);margin-top
 var API = 'mission-api.php';
 var PW = sessionStorage.getItem('oim-op-pw') || '';
 var couples = [], surveys = [], mailReady = null, newGame = null, prefill = null, justMade = null, tab = 'games';
+var programs = [], weekend = '';
+try { weekend = sessionStorage.getItem('oim-admin-weekend') || ''; } catch (e) {}
 function $(s) { return document.querySelector(s); }
 function $$(s) { return [].slice.call(document.querySelectorAll(s)); }
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
@@ -130,8 +137,34 @@ function load() {
   Promise.all([api({ action: 'admin_list' }), api({ action: 'admin_surveys' })]).then(function (rs) {
     var r = rs[0];
     if (!r.ok) { if (/password|set up/i.test(r.error)) { sessionStorage.clear(); PW = ''; return vLogin(r.error); } toast(r.error); return; }
-    couples = r.couples; surveys = rs[1].ok ? rs[1].couples : []; mailReady = rs[1].ok ? rs[1].mail : null; render();
+    couples = r.couples; programs = r.programs || []; surveys = rs[1].ok ? rs[1].couples : []; mailReady = rs[1].ok ? rs[1].mail : null;
+    if (weekend && !allWeekends().some(function (w) { return sameWk(w, weekend); })) setWeekend('');
+    render();
   });
+}
+/* ---------- weekends ----------
+   Every game and every finished survey belongs to one weekend, e.g.
+   "February 4–6, 2027 — Sandy, Utah". The filter keeps the weekends apart. */
+function wkNorm(w) { return String(w || '').toLowerCase().replace(/[\u2010-\u2014\u2212]/g, '-').replace(/\s+/g, ' ').trim(); }
+function sameWk(a, b) { return wkNorm(a) === wkNorm(b); }
+function wkDate(w) { return String(w || '').split(' \u2014 ')[0]; }
+function wkPlace(w) { return String(w || '').split(' \u2014 ')[1] || ''; }
+function allWeekends() {
+  var out = programs.slice();
+  couples.forEach(function (c) { if (c.program && !out.some(function (w) { return sameWk(w, c.program); })) out.push(c.program); });
+  surveys.forEach(function (s) { if (s.program && !out.some(function (w) { return sameWk(w, s.program); })) out.push(s.program); });
+  return out;
+}
+function inWk(w) { return !weekend || sameWk(w, weekend); }
+function setWeekend(w) { weekend = w || ''; try { sessionStorage.setItem('oim-admin-weekend', weekend); } catch (e) {} }
+function shownCouples() { return couples.filter(function (c) { return inWk(c.program); }); }
+function shownSurveys() { return surveys.filter(function (s) { return inWk(s.program); }); }
+function wkBar() {
+  var list = allWeekends();
+  if (list.length < 2 && !weekend) return '';
+  var count = function (w) { return (tab === 'surveys' ? surveys : couples).filter(function (x) { return !w || sameWk(x.program, w); }).length; };
+  return '<div class="wkbar" role="group" aria-label="Weekend"><span class="muted small">Weekend:</span><button data-wk="" aria-pressed="' + !weekend + '">All (' + count('') + ')</button>' +
+    list.map(function (w) { return '<button data-wk="' + esc(w) + '" aria-pressed="' + (!!weekend && sameWk(w, weekend)) + '">' + esc(wkDate(w)) + ' (' + count(w) + ')</button>'; }).join('') + '</div>';
 }
 function status(c) {
   if (c.started) return !c.open ? '<span class="pill ok">Starts ' + esc(niceDate(c.startDate)) + '</span>' : c.finished ? '<span class="pill ok">Complete — all 90 graded</span>' : '<span class="pill ok">On mission ' + c.day + ' of 90 · ' + c.graded + ' graded</span>';
@@ -156,15 +189,16 @@ function slotsHTML(c) {
 /* ---------- render ---------- */
 function render() {
   $('#signOut').classList.remove('hidden');
-  var ready = surveys.filter(function (s) { return !s.hasGame; });
+  var ready = shownSurveys().filter(function (s) { return !s.hasGame; });
   var h = '<div class="row" style="justify-content:space-between"><div><div class="kicker">Admin</div><h1 style="margin-top:4px">Mission Control</h1></div><div class="row"><button class="btn" id="testStarter">Test mode: starter game</button></div></div>';
   h += '<details class="card"' + (couples.length ? '' : ' open') + '><summary style="margin:0">How it works \u2014 survey to game in 5 steps</summary><div class="flow"><div><b><i>1</i>Survey</b><span>Each partner fills in THE 90 survey on their phone.</span></div><div class="' + (ready.length ? 'here' : '') + '"><b><i>2</i>Couple file</b><span>When both finish, they appear under “Finished surveys”. Download the couple file.</span></div><div><b><i>3</i>Game creator</b><span>Run the couple file through the game-creator skill. It makes the game JSON.</span></div><div><b><i>4</i>Upload here</b><span>“Set up their game”, choose the JSON, create.</span></div><div><b><i>5</i>Invitations</b><span>Each partner is emailed their own login link.</span></div></div></details>';
   if (mailReady === false) h += '<div class="card" style="border-color:#e5c3b9"><b>Email isn’t available on this server.</b> <span class="muted">Games still work — copy each link and text it instead.</span></div>';
   if (justMade) {
     var c = justMade;
-    h += '<div class="card" style="border-color:var(--sage)"><div class="kicker">Ready — each partner has their own login</div><h2 style="margin:4px 0 0">' + esc(c.names.partner_a) + ' &amp; ' + esc(c.names.partner_b) + '</h2>' + slotsHTML(c) + '<p class="muted small" style="margin-bottom:0">Each link opens the game as that person only. They can’t switch to their partner.</p></div>';
+    h += '<div class="card" style="border-color:var(--sage)"><div class="kicker">Ready — each partner has their own login</div><h2 style="margin:4px 0 0">' + esc(c.names.partner_a) + ' &amp; ' + esc(c.names.partner_b) + '</h2><div class="muted small">' + esc(c.program || '') + '</div>' + slotsHTML(c) + '<p class="muted small" style="margin-bottom:0">Each link opens the game as that person only. They can’t switch to their partner.</p></div>';
   }
-  h += '<div class="tabs" role="group"><button data-tab="games" aria-pressed="' + (tab === 'games') + '">Games (' + couples.length + ')</button><button data-tab="surveys" aria-pressed="' + (tab === 'surveys') + '">Finished surveys (' + ready.length + ' waiting)</button><button data-tab="new" aria-pressed="' + (tab === 'new') + '">+ New game</button></div>';
+  h += '<div class="tabs" role="group"><button data-tab="games" aria-pressed="' + (tab === 'games') + '">Games (' + shownCouples().length + ')</button><button data-tab="surveys" aria-pressed="' + (tab === 'surveys') + '">Finished surveys (' + ready.length + ' waiting)</button><button data-tab="new" aria-pressed="' + (tab === 'new') + '">+ New game</button></div>';
+  if (tab !== 'new') h += wkBar();
   if (tab === 'surveys') h += surveysHTML();
   else if (tab === 'new') h += newHTML();
   else h += gamesHTML();
@@ -173,8 +207,11 @@ function render() {
 }
 function surveysHTML() {
   var h = '<div class="card"><div class="kicker">Finished surveys</div><h2 style="margin:4px 0 6px">Couples where both partners finished</h2><p class="muted small" style="margin-top:0">Newest first. Download the couple file for the game creator, then set up their game here. The full answers and spreadsheet stay on <a href="responses.php">the survey responses page</a>.</p>';
-  if (!surveys.length) h += '<div class="empty">No completed couples yet. Each partner fills in the survey from <a href="links.html">the links page</a>; when both have finished they appear here.</div>';
-  else h += surveys.map(function (s, i) {
+  var list = shownSurveys();
+  if (!list.length && weekend) h += '<div class="empty">No completed couples for ' + esc(wkDate(weekend)) + ' yet.</div>';
+  else if (!list.length) h += '<div class="empty">No completed couples yet. Each partner fills in the survey from <a href="links.html">the links page</a>; when both have finished they appear here.</div>';
+  else h += list.map(function (s) {
+    var i = surveys.indexOf(s);
     return '<div class="srow"><div><b>' + esc(s.a.first + ' ' + s.a.last) + ' &amp; ' + esc(s.b.first + ' ' + s.b.last) + '</b> ' + (s.hasGame ? '<span class="pill ok">Game created</span>' : '<span class="pill">Needs a game</span>') +
       '<div class="muted small">' + esc(s.program) + ' · finished ' + esc(when(s.a.at > s.b.at ? s.a.at : s.b.at)) + '</div></div><div class="row">' +
       (s.file ? '<button class="btn sm" data-sfile="' + i + '">Download couple file</button>' : '') + (s.hasGame ? '' : '<button class="btn sm primary" data-setup="' + i + '">Set up their game →</button>') + '</div></div>';
@@ -186,6 +223,8 @@ function newHTML() {
   var nA = P.na || (gA && gA.display_name) || '', nB = P.nb || (gB && gB.display_name) || '';
   var eA = P.ea || (gA && gA.email) || '', eB = P.eb || (gB && gB.email) || '';
   return '<div class="card"><div class="kicker">New game</div><h2 style="margin:4px 0 14px">' + (P.label ? 'Set up a game for ' + esc(P.label) : 'Set up a game') + '</h2>' +
+    '<div class="field"><label class="f" for="wk">Weekend</label><select class="input" id="wk"><option value="">Choose the weekend…</option>' +
+      programs.map(function (w) { return '<option value="' + esc(w) + '"' + (sameWk(w, P.program || weekend) ? ' selected' : '') + '>' + esc(w) + '</option>'; }).join('') + '</select></div>' +
     '<div class="field"><label class="f">Game</label><div class="seg"><label><input type="radio" name="gm" value="file"' + (newGame || P.label ? ' checked' : '') + '>Their game file (.json from the game creator)</label><label><input type="radio" name="gm" value="builtin"' + (newGame || P.label ? '' : ' checked') + '>Starter game — Operation ONE</label></div>' +
     '<div id="fileBox" class="' + (newGame || P.label ? '' : 'hidden') + '" style="margin-top:10px"><input type="file" id="gf" accept=".json,application/json"><div id="gInfo" class="muted small" style="margin-top:6px">' + (newGame ? 'Loaded: <b>' + esc(newGame.title) + '</b> — ' + newGame.missions.length + ' missions' : 'Choose the couple’s .json game file.') + '</div></div></div>' +
     '<div class="grid2"><div class="field"><label class="f" for="na">Partner A — first name</label><input class="input" id="na" maxlength="30" value="' + esc(nA) + '"></div><div class="field"><label class="f" for="ea">Partner A — email</label><input class="input" id="ea" type="email" value="' + esc(eA) + '" placeholder="For their invitation"></div></div>' +
@@ -197,21 +236,30 @@ function newHTML() {
 }
 function gamesHTML() {
   if (!couples.length) return '<div class="empty" style="margin-top:16px">No games yet. Start from <b>Finished surveys</b> or <b>+ New game</b>.</div>';
-  return '<div class="row" style="justify-content:space-between;align-items:center;margin:14px 0 2px"><span class="muted small">' + couples.length + ' game' + (couples.length === 1 ? '' : 's') + ' · ' + (couples.length * 2) + ' personal links</span><button class="btn sm" id="copyAll">Copy all links</button></div>' +
-    couples.map(function (c) {
+  var list = shownCouples();
+  if (!list.length) return '<div class="empty" style="margin-top:16px">No games for ' + esc(wkDate(weekend)) + ' yet. Start from <b>Finished surveys</b> or <b>+ New game</b>.</div>';
+  return '<div class="row" style="justify-content:space-between;align-items:center;margin:14px 0 2px"><span class="muted small">' + list.length + ' game' + (list.length === 1 ? '' : 's') + ' · ' + (list.length * 2) + ' personal links' + (weekend ? ' · ' + esc(wkDate(weekend)) : '') + '</span><button class="btn sm" id="copyAll">Copy ' + (weekend ? 'these' : 'all') + ' links</button></div>' +
+    allWeekends().map(function (w) {
+      var grp = list.filter(function (c) { return sameWk(c.program, w); });
+      if (!grp.length) return '';
+      return '<h2 class="wkhead">' + esc(wkDate(w)) + (wkPlace(w) ? ' <small>· ' + esc(wkPlace(w)) + '</small>' : '') + '</h2>' + grp.map(gameCard).join('');
+    }).join('');
+}
+function gameCard(c) {
     return '<div class="card"><div class="row" style="justify-content:space-between"><div><h3>' + esc(c.names.partner_a) + ' &amp; ' + esc(c.names.partner_b) + '</h3><div class="muted small">' + esc(c.title) + (c.settings.target ? ' · target ' + c.settings.target + ' ' + (c.settings.basis === 'A' ? 'A' : 'A/B') + ' days' : '') + ' · created ' + esc(new Date(c.created).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })) + '</div></div>' + status(c) + '</div>' +
       slotsHTML(c) +
       '<div class="row" style="margin-top:12px"><button class="btn sm" data-test="' + c.id + '">Test mode with this game</button></div>' +
       '<details><summary>More</summary><div class="grid2" style="margin-top:10px"><div class="field"><label class="f">' + esc(c.names.partner_a) + '’s email</label><input class="input" data-em="' + c.id + ':partner_a" type="email" value="' + esc((c.emails || {}).partner_a || '') + '"></div><div class="field"><label class="f">' + esc(c.names.partner_b) + '’s email</label><input class="input" data-em="' + c.id + ':partner_b" type="email" value="' + esc((c.emails || {}).partner_b || '') + '"></div></div>' +
       '<div class="row"><button class="btn sm" data-saveem="' + c.id + '">Save emails</button><button class="btn sm" data-relink="' + c.id + ':partner_a">New link for ' + esc(c.names.partner_a) + '</button><button class="btn sm" data-relink="' + c.id + ':partner_b">New link for ' + esc(c.names.partner_b) + '</button><button class="btn sm danger" data-remove="' + c.id + '">Remove game</button></div>' +
-      '<p class="muted" style="font-size:13px;margin-bottom:0">A new link stops the old one working (use it if a link was forwarded by mistake) and emails the new one if there’s an address. Removing hides the game; its data is kept on the server.</p></details></div>';
-  }).join('');
+      '<div class="grid2" style="margin-top:14px"><div class="field"><label class="f" for="wk-' + c.id + '">Weekend</label><select class="input" id="wk-' + c.id + '" data-wksel="' + c.id + '">' +
+        allWeekends().map(function (w) { return '<option value="' + esc(w) + '"' + (sameWk(w, c.program) ? ' selected' : '') + '>' + esc(w) + '</option>'; }).join('') + '</select></div><div class="field" style="align-self:end"><button class="btn sm" data-movewk="' + c.id + '">Move to this weekend</button></div></div>' +
+      '<p class="muted" style="font-size:13px;margin-bottom:0">A new link stops the old one working (use it if a link was forwarded by mistake) and emails the new one if there’s an address. Removing hides the game; its data is kept on the server. Moving to another weekend keeps the game and its links exactly as they are.</p></details></div>';
 }
 /** Every partner's personal link, grouped by couple, ready to paste into notes. */
 function allLinks() {
-  return 'ONE in Marriage — game links\nEach link logs in as that person. Send each person only their own.\n\n' +
-    couples.map(function (c) {
-      return c.names.partner_a + ' & ' + c.names.partner_b + '\n' +
+  return 'ONE in Marriage — game links' + (weekend ? ' — ' + wkDate(weekend) : '') + '\nEach link logs in as that person. Send each person only their own.\n\n' +
+    shownCouples().map(function (c) {
+      return c.names.partner_a + ' & ' + c.names.partner_b + ' (' + wkDate(c.program) + ')\n' +
         c.names.partner_a + ': ' + linkFor(c.keys.partner_a) + '\n' +
         c.names.partner_b + ': ' + linkFor(c.keys.partner_b);
     }).join('\n\n');
@@ -227,7 +275,7 @@ function wire() {
   $$('[data-tab]').forEach(function (b) { b.onclick = function () { tab = b.getAttribute('data-tab'); if (tab !== 'new') { prefill = null; } render(); }; });
   $('#testStarter').onclick = function () { startTest(null, { partner_a: 'Alex', partner_b: 'Jordan' }, { basis: 'A+B', target: 60 }); };
   $$('[data-sfile]').forEach(function (b) { b.onclick = function () { var s = surveys[+b.getAttribute('data-sfile')]; api({ action: 'admin_survey_file', file: s.file }).then(function (r) { if (!r.ok) return toast(r.error); download(r.name, r.text); }); }; });
-  $$('[data-setup]').forEach(function (b) { b.onclick = function () { var s = surveys[+b.getAttribute('data-setup')]; prefill = { na: s.a.first, nb: s.b.first, ea: s.a.email, eb: s.b.email, label: s.a.first + ' & ' + s.b.first }; newGame = null; tab = 'new'; render(); window.scrollTo(0, 0); }; });
+  $$('[data-setup]').forEach(function (b) { b.onclick = function () { var s = surveys[+b.getAttribute('data-setup')]; prefill = { na: s.a.first, nb: s.b.first, ea: s.a.email, eb: s.b.email, label: s.a.first + ' & ' + s.b.first, program: s.program }; newGame = null; tab = 'new'; render(); window.scrollTo(0, 0); }; });
   $$('[name=gm]').forEach(function (r) { r.onchange = function () { $('#fileBox').classList.toggle('hidden', !(r.value === 'file' && r.checked)); if (r.value === 'builtin' && r.checked && newGame) { newGame = null; render(); } }; });
   if ($('#gf')) $('#gf').onchange = function () {
     var f = this.files[0]; if (!f) return; var rd = new FileReader();
@@ -235,31 +283,42 @@ function wire() {
       var g; try { g = JSON.parse(rd.result); } catch (e) { $('#gInfo').textContent = 'That file isn’t valid JSON.'; return; }
       if (['1.0.0', '2.0.0', '2.1.0', '2.2.0'].indexOf(g.schema_version) < 0) { $('#gInfo').textContent = 'This game file is version ' + (g.schema_version || '(none)') + '. The site reads versions 1.0.0, 2.0.0, 2.1.0 and 2.2.0. Send the file to Ryan so the game can be updated for it.'; return; }
       if (!Array.isArray(g.missions) || g.missions.length !== 90 || !Array.isArray(g.partners) || g.partners.length !== 2) { $('#gInfo').textContent = 'That doesn’t look like a complete 90-day game file.'; return; }
-      var keep = { na: $('#na').value.trim(), nb: $('#nb').value.trim(), ea: $('#ea').value.trim(), eb: $('#eb').value.trim(), label: prefill && prefill.label };
-      newGame = g; prefill = { na: keep.na || g.partners[0].display_name, nb: keep.nb || g.partners[1].display_name, ea: keep.ea || g.partners[0].email || '', eb: keep.eb || g.partners[1].email || '', label: keep.label }; render();
+      var keep = { na: $('#na').value.trim(), nb: $('#nb').value.trim(), ea: $('#ea').value.trim(), eb: $('#eb').value.trim(), label: prefill && prefill.label, program: $('#wk').value };
+      newGame = g; prefill = { na: keep.na || g.partners[0].display_name, nb: keep.nb || g.partners[1].display_name, ea: keep.ea || g.partners[0].email || '', eb: keep.eb || g.partners[1].email || '', label: keep.label, program: keep.program }; render();
     };
     rd.readAsText(f);
   };
   if ($('#create')) $('#create').onclick = function () {
     var gm = document.querySelector('[name=gm]:checked').value, err = $('#cErr');
     var show = function (m) { err.textContent = m; err.classList.remove('hidden'); };
+    var program = $('#wk').value;
+    if (!program) return show('Choose which weekend this couple is in.');
     if (gm === 'file' && !newGame) return show('Choose the game file first.');
     var send = $('#send').checked, ea = $('#ea').value.trim(), eb = $('#eb').value.trim();
     if (send && (!ea || !eb) && !confirm('One or both emails are blank, so only partners with an email will be invited. Continue?')) return;
-    var body = { action: 'admin_create', names: { partner_a: $('#na').value.trim(), partner_b: $('#nb').value.trim() }, emails: { partner_a: ea, partner_b: eb }, send: send, game: gm === 'file' ? newGame : null,
+    var body = { action: 'admin_create', program: program, names: { partner_a: $('#na').value.trim(), partner_b: $('#nb').value.trim() }, emails: { partner_a: ea, partner_b: eb }, send: send, game: gm === 'file' ? newGame : null,
       basis: $('#bs').value || null, target: $('#bs').value ? +$('#tg').value : null, budget: $('#bp') ? $('#bp').value : 'free' };
     this.disabled = true; var btn = this;
     api(body).then(function (r) {
       btn.disabled = false;
       if (!r.ok) return show(r.error);
       justMade = r.couple; newGame = null; prefill = null; tab = 'games';
+      if (weekend && !sameWk(weekend, r.couple.program)) setWeekend(r.couple.program);
       if (send) afterSend(r); else toast('Created. Send each partner their link.');
       load(); window.scrollTo(0, 0);
     });
   };
   if ($('#testNew')) $('#testNew').onclick = function () { if (!newGame) return; startTest(newGame, { partner_a: $('#na').value.trim() || newGame.partners[0].display_name, partner_b: $('#nb').value.trim() || newGame.partners[1].display_name }, { basis: 'A+B', target: 60 }); };
   $$('[data-invite]').forEach(function (b) { b.onclick = function () { var p = b.getAttribute('data-invite').split(':'), c = find(p[0]); b.disabled = true; api({ action: 'admin_invite', id: p[0], slots: [p[1]] }).then(function (r) { b.disabled = false; if (!r.ok) return toast(r.error); if (justMade && justMade.id === p[0]) justMade = r.couple; afterSend(r, c.names[p[1]]); load(); }); }; });
-  if ($('#copyAll')) $('#copyAll').onclick = function () { copy(allLinks(), 'All ' + (couples.length * 2) + ' links copied — paste them anywhere.'); };
+  if ($('#copyAll')) $('#copyAll').onclick = function () { copy(allLinks(), (weekend ? '' : 'All ') + (shownCouples().length * 2) + ' links copied' + (weekend ? ' for ' + wkDate(weekend) : '') + ' — paste them anywhere.'); };
+  $$('[data-wk]').forEach(function (b) { b.onclick = function () { setWeekend(b.getAttribute('data-wk')); render(); }; });
+  $$('[data-movewk]').forEach(function (b) { b.onclick = function () {
+    var id = b.getAttribute('data-movewk'), c = find(id), w = document.querySelector('[data-wksel="' + id + '"]').value;
+    if (sameWk(w, c.program)) return toast(c.names.partner_a + ' & ' + c.names.partner_b + ' are already in ' + wkDate(w) + '.');
+    if (!confirm('Move ' + c.names.partner_a + ' & ' + c.names.partner_b + ' to ' + w + '? Their game and links stay the same.')) return;
+    b.disabled = true;
+    api({ action: 'admin_update', id: id, program: w }).then(function (r) { b.disabled = false; if (!r.ok) return toast(r.error); if (justMade && justMade.id === id) justMade = r.couple; toast('Moved to ' + wkDate(w) + '.'); load(); });
+  }; });
   $$('[data-copy]').forEach(function (b) { b.onclick = function () { var p = b.getAttribute('data-copy').split(':'), c = find(p[0]); copy(linkFor(c.keys[p[1]]), 'Link for ' + c.names[p[1]] + ' copied.'); }; });
   $$('[data-msg]').forEach(function (b) { b.onclick = function () { var p = b.getAttribute('data-msg').split(':'), c = find(p[0]); copy(message(c, p[1]), 'Message for ' + c.names[p[1]] + ' copied — paste it into a text.'); }; });
   $$('[data-test]').forEach(function (b) { b.onclick = function () { var c = find(b.getAttribute('data-test')); api({ action: 'admin_game', id: c.id }).then(function (r) { if (!r.ok) return toast(r.error); startTest(r.game, r.names, r.settings); }); }; });

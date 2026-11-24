@@ -20,6 +20,11 @@ if ($PASSWORD === '' || $PASSWORD === 'CHANGE_THIS_PASSWORD') {
     http_response_code(503);
     exit('This page is not set up yet: upload team-password.php with the team password in it.');
 }
+// Weekends: each paid couple belongs to the weekend they registered for, so the
+// December and February people are listed (and emailed) separately.
+if (is_file(__DIR__ . '/weekends.php')) { require_once __DIR__ . '/weekends.php'; }
+$HAS_WEEKENDS = function_exists('oim_weekends');
+
 $LOG      = dirname(__DIR__) . '/survey-sends.csv';
 $EXTRA    = dirname(__DIR__) . '/survey-people.json';   // manually added people + hidden ones
 $SURVEY   = base_url() . '/questionnaire.html';
@@ -57,6 +62,7 @@ function paid_people($secret) {
                     'email'  => $m['email'],
                     'couple' => $couple,
                     'course' => $m['date'] ?? '',
+                    'weekend' => function_exists('oim_weekend_from_registration') ? oim_weekend_from_registration($m['date'] ?? '') : '',
                 ];
             }
             if (!empty($m['partner_email'])) {
@@ -65,6 +71,7 @@ function paid_people($secret) {
                     'email'  => $m['partner_email'],
                     'couple' => $couple,
                     'course' => $m['date'] ?? '',
+                    'weekend' => function_exists('oim_weekend_from_registration') ? oim_weekend_from_registration($m['date'] ?? '') : '',
                 ];
             }
         }
@@ -85,8 +92,15 @@ function already_sent($log) {
     return $sent;
 }
 
-function survey_email($first, $survey_url) {
+function survey_email($first, $survey_url, $weekend = '') {
     $hi = $first !== '' ? esc($first) : 'there';
+    $wkline = '';
+    if ($weekend !== '') {
+        [$wd, $wp] = oim_weekend_parts($weekend);
+        $wkline = '<tr><td style="padding:10px 28px 4px;color:#5f635b;font-size:15px;line-height:1.65;">'
+          . 'Your weekend: <strong>' . esc($wd) . '</strong>' . ($wp !== '' ? ' &middot; ' . esc($wp) : '') . '. The link below already has it chosen for you.'
+          . '</td></tr>';
+    }
     return '<tr><td style="padding:28px 28px 6px;">'
       . '<div style="color:#a9824f;font-size:12px;font-weight:bold;letter-spacing:1.6px;text-transform:uppercase;">THE 90</div>'
       . '<div style="font-family:Georgia,serif;font-size:26px;color:#2b2c26;margin-top:8px;">Your Game Profile Survey, ' . $hi . '</div>'
@@ -97,6 +111,7 @@ function survey_email($first, $survey_url) {
       . '<tr><td style="padding:10px 28px 4px;color:#5f635b;font-size:15px;line-height:1.65;">'
       . 'You and your partner each fill in your own, privately. Your answers are not shown to each other. It takes about 15 minutes, and it saves as you go &mdash; so you can stop and come back if you need to.'
       . '</td></tr>'
+      . $wkline
       . '<tr><td style="padding:24px 28px 8px;"><a href="' . esc($survey_url) . '" style="display:inline-block;padding:14px 28px;border-radius:999px;background:#7d9068;color:#ffffff;font-weight:bold;text-decoration:none;font-size:15px;">Start the survey</a></td></tr>'
       . '<tr><td style="padding:4px 28px 26px;color:#8a8d84;font-size:13px;line-height:1.6;">Or paste this into your browser:<br>' . esc($survey_url) . '</td></tr>'
       . '<tr><td style="background:#f6efe0;padding:16px 28px;color:#8a8d84;font-size:12px;text-align:center;line-height:1.5;">ONE in Marriage &middot; A Pattern-Aware Marriage Experience</td></tr>';
@@ -108,7 +123,8 @@ if ($ok && isset($_POST['add_person'])) {
     $n = trim((string)($_POST['new_name'] ?? ''));
     $e = trim((string)($_POST['new_email'] ?? ''));
     if (filter_var($e, FILTER_VALIDATE_EMAIL)) {
-        $extra['added'][strtolower($e)] = ['name' => $n, 'email' => $e];
+        $w = ($HAS_WEEKENDS ? oim_weekend_find((string)($_POST['new_weekend'] ?? '')) : '');
+        $extra['added'][strtolower($e)] = ['name' => $n, 'email' => $e, 'weekend' => $w];
         $extra['hidden'] = array_values(array_diff($extra['hidden'], [strtolower($e)]));
         extra_save($EXTRA, $extra);
     } else {
@@ -126,6 +142,33 @@ if ($ok && !empty($_POST['unhide'])) {
     extra_save($EXTRA, $extra);
 }
 
+$people = $ok ? paid_people($STRIPE_SECRET_KEY) : [];
+foreach ($extra['added'] as $a) {
+    $people[] = ['name' => $a['name'], 'email' => $a['email'], 'couple' => 'Added by hand', 'course' => '', 'weekend' => (string)($a['weekend'] ?? '')];
+}
+$hiddenPeople = [];
+$people = array_values(array_filter($people, function ($p) use ($extra, &$hiddenPeople) {
+    if (in_array(strtolower($p['email']), $extra['hidden'], true)) { $hiddenPeople[] = $p; return false; }
+    return true;
+}));
+$weekendOf = [];
+foreach ($people as $p) { $weekendOf[strtolower($p['email'])] = $p['weekend']; }
+
+// Which weekend is on screen: the one asked for, else the next one coming up
+// that has people, else the most recent; 'all' shows everyone.
+$weekendsHere = [];
+if ($HAS_WEEKENDS) {
+    foreach (oim_weekends() as $w) { foreach ($people as $p) { if ($p['weekend'] === $w) { $weekendsHere[] = $w; break; } } }
+}
+$view = (string)($_POST['wk'] ?? '');
+if ($view !== 'all') { $view = $HAS_WEEKENDS ? oim_weekend_find($view) : ''; }
+if ($view === '' && $weekendsHere) {
+    $today = strtotime('today');
+    foreach ($weekendsHere as $w) { if (oim_weekend_end($w) >= $today) { $view = $w; break; } }
+    if ($view === '') { $view = end($weekendsHere); }
+}
+if ($view === '') { $view = 'all'; }
+
 $results = [];
 if ($ok && isset($_POST['send']) && !empty($_POST['to']) && is_array($_POST['to'])) {
     $fh = fopen($LOG, 'a+');
@@ -134,23 +177,19 @@ if ($ok && isset($_POST['send']) && !empty($_POST['to']) && is_array($_POST['to'
         [$email, $name] = array_pad(explode('|', $entry, 2), 2, '');
         if (!filter_var($email, FILTER_VALIDATE_EMAIL)) { continue; }
         $first = trim(explode(' ', trim($name))[0] ?? '');
-        $sent  = send_email($email, 'Your 90-Day Game Profile Survey', branded_email(survey_email($first, $SURVEY)), $RECIPIENT);
+        $wk    = $weekendOf[strtolower($email)] ?? '';
+        $url   = $SURVEY . ($wk !== '' ? '?course=' . rawurlencode($wk) : '');
+        $sent  = send_email($email, 'Your 90-Day Game Profile Survey', branded_email(survey_email($first, $url, $wk)), $RECIPIENT);
         $results[] = [$email, $sent];
         if ($fh && $sent) { fputcsv($fh, [date('c'), $email, $name]); }
     }
     if ($fh) { fclose($fh); }
 }
 
-$people = $ok ? paid_people($STRIPE_SECRET_KEY) : [];
-foreach ($extra['added'] as $a) {
-    $people[] = ['name' => $a['name'], 'email' => $a['email'], 'couple' => 'Added by hand', 'course' => ''];
-}
-$hiddenPeople = [];
-$people = array_values(array_filter($people, function ($p) use ($extra, &$hiddenPeople) {
-    if (in_array(strtolower($p['email']), $extra['hidden'], true)) { $hiddenPeople[] = $p; return false; }
-    return true;
-}));
 $sentLog = already_sent($LOG);
+// People with no known weekend (added by hand without one) show in every view, unticked.
+$shown = array_values(array_filter($people, function ($p) use ($view) { return $view === 'all' || $p['weekend'] === $view || $p['weekend'] === ''; }));
+function wk_short($w) { return $w === '' ? 'No weekend' : oim_weekend_parts($w)[0]; }
 ?><!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex"><title>Send the survey &mdash; ONE in Marriage</title>
@@ -189,6 +228,13 @@ $sentLog = already_sent($LOG);
  .ok{color:var(--sage-deep);font-weight:600}
  .bar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:18px;flex-wrap:wrap}
  .mini{background:none;border:0;color:var(--sage-deep);font:inherit;font-weight:600;text-decoration:underline;cursor:pointer;padding:0;min-height:0}
+ .wkbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:20px}
+ .wkbar span{color:var(--muted);font-size:.85rem}
+ .wkbar button{min-height:40px;padding:0 16px;background:#fff;color:var(--ink);border:1.5px solid var(--line);font-size:.92rem}
+ .wkbar button:hover{background:var(--sage-soft)}
+ .wkbar button.on{background:var(--sage);border-color:var(--sage);color:#fff}
+ .wktag{color:var(--tan);font-weight:600}
+ .addrow select{flex:1 1 100%;padding:11px 13px;border:1px solid var(--line);border-radius:12px;font:inherit;background:#fff}
 </style></head><body>
 <div class="wrap">
   <div class="eyebrow">Team only</div>
@@ -227,25 +273,38 @@ $sentLog = already_sent($LOG);
     </div>
   <?php endif; ?>
 
+  <?php if (count($weekendsHere) > 1 || ($weekendsHere && in_array('', array_column($people, 'weekend'), true))): ?>
+  <form method="POST" class="wkbar">
+    <input type="hidden" name="pw" value="<?php echo esc($pw); ?>">
+    <span>Weekend:</span>
+    <?php foreach ($weekendsHere as $w): ?>
+      <button type="submit" name="wk" value="<?php echo esc($w); ?>" class="<?php echo $view === $w ? 'on' : ''; ?>"><?php echo esc(wk_short($w)); ?></button>
+    <?php endforeach; ?>
+    <button type="submit" name="wk" value="all" class="<?php echo $view === 'all' ? 'on' : ''; ?>">All</button>
+  </form>
+  <?php endif; ?>
+
   <form method="POST">
     <input type="hidden" name="pw" value="<?php echo esc($pw); ?>">
+    <input type="hidden" name="wk" value="<?php echo esc($view); ?>">
     <div class="card">
-      <?php if (!$people): ?>
+      <?php if (!$shown): ?>
         <p>No paid registrations found yet.</p>
       <?php else: ?>
-        <p style="margin-top:0"><strong><?php echo count($people); ?> people</strong> from <?php echo count(array_unique(array_column($people,'couple'))); ?> couples. Untick anyone who shouldn&rsquo;t get it.</p>
+        <p style="margin-top:0"><?php if ($view !== 'all'): ?><strong><?php echo esc($view); ?></strong><br><?php endif; ?><strong><?php echo count($shown); ?> people</strong> from <?php echo count(array_unique(array_column($shown,'couple'))); ?> couples. Untick anyone who shouldn&rsquo;t get it.</p>
         <div class="bar" style="margin:0 0 14px">
           <button type="button" class="mini" onclick="document.querySelectorAll('.person input').forEach(c=>c.checked=true)">Select all</button>
           <button type="button" class="mini" onclick="document.querySelectorAll('.person input').forEach(c=>c.checked=false)">Select none</button>
         </div>
-        <?php foreach ($people as $p):
+        <?php foreach ($shown as $p):
           $key  = strtolower($p['email']);
-          $done = $sentLog[$key] ?? null; ?>
+          $done = $sentLog[$key] ?? null;
+          $tick = !$done && ($p['weekend'] !== '' || !$HAS_WEEKENDS || $view === 'all' && count($weekendsHere) < 2); ?>
           <label class="person">
-            <input type="checkbox" name="to[]" value="<?php echo esc($p['email'] . '|' . $p['name']); ?>" <?php echo $done ? '' : 'checked'; ?>>
+            <input type="checkbox" name="to[]" value="<?php echo esc($p['email'] . '|' . $p['name']); ?>" <?php echo $tick ? 'checked' : ''; ?>>
             <span class="who">
               <b><?php echo esc($p['name'] !== '' ? $p['name'] : $p['email']); ?></b>
-              <span><?php echo esc($p['email']); ?> &middot; <?php echo esc($p['couple']); ?></span>
+              <span><?php echo esc($p['email']); ?> &middot; <?php echo esc($p['couple']); ?><?php if ($HAS_WEEKENDS): ?> &middot; <span class="wktag"><?php echo esc(wk_short($p['weekend'])); ?></span><?php endif; ?></span>
             </span>
             <?php if ($done): ?><span class="tag">sent <?php echo esc(substr($done, 0, 10)); ?></span><?php endif; ?>
           </label>
@@ -261,6 +320,7 @@ $sentLog = already_sent($LOG);
 
   <form method="POST" id="hideform">
     <input type="hidden" name="pw" value="<?php echo esc($pw); ?>">
+    <input type="hidden" name="wk" value="<?php echo esc($view); ?>">
   </form>
 
   <div class="card">
@@ -270,6 +330,13 @@ $sentLog = already_sent($LOG);
       <input type="hidden" name="pw" value="<?php echo esc($pw); ?>">
       <input type="text" name="new_name" placeholder="First and last name">
       <input type="email" name="new_email" placeholder="their@email.com">
+      <?php if ($HAS_WEEKENDS): ?>
+      <input type="hidden" name="wk" value="<?php echo esc($view); ?>">
+      <select name="new_weekend" required>
+        <option value="">Which weekend are they in?</option>
+        <?php foreach (oim_weekends() as $w): ?><option<?php echo $view === $w ? ' selected' : ''; ?>><?php echo esc($w); ?></option><?php endforeach; ?>
+      </select>
+      <?php endif; ?>
       <button type="submit" name="add_person" value="1">Add</button>
     </form>
 
