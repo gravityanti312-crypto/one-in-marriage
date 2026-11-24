@@ -554,7 +554,18 @@
         <!-- STEP 1 · What brings you here -->
         <div class="qb-step" data-step="1">
           <div class="qb-grid">
-            <div class="field field-full"><label for="date">Which date works for you?</label><select id="date" name="date" required><option value="" disabled selected>Choose a date</option><option>December 3rd-5th - Alpine Utah</option></select></div>
+            <div class="pricepick field-full" id="weekendPick" role="radiogroup" aria-labelledby="weekendLabel">
+              <span class="qb-legend" id="weekendLabel">Which weekend will you attend?</span>
+              <!-- Each value must match a line in $PROGRAMS at the top of create-checkout.php. data-closes = first day it stops showing. -->
+              <label class="priceopt" data-closes="2026-12-03">
+                <input type="radio" name="date" value="December 3rd-5th - Alpine Utah" data-feedback="1" required>
+                <span class="pricebody"><b>December 3&ndash;5, 2026</b><small>Alpine, Utah</small></span>
+              </label>
+              <label class="priceopt" data-closes="2027-02-04">
+                <input type="radio" name="date" value="February 4th-6th, 2027 - Sandy Utah" required>
+                <span class="pricebody"><b>February 4&ndash;6, 2027</b><small>Sandy, Utah</small></span>
+              </label>
+            </div>
             <div class="field field-full"><label for="message">Anything you'd like us to know? <span class="opt-note">Optional</span></label><textarea id="message" name="message" placeholder="A sentence or two about what brings you here."></textarea></div>
           </div>
         </div>
@@ -604,7 +615,7 @@
           </div>
           <div class="pricepick">
             <span class="qb-legend">Choose your price</span>
-            <label class="priceopt">
+            <label class="priceopt" id="feedbackOpt">
               <input type="radio" name="price_option" value="feedback" required>
               <span class="pricebody">
                 <b>$1,500 <em>&mdash; first program only</em></b>
@@ -762,6 +773,26 @@
     qbBack.addEventListener('click',()=>{if(qbStop){qbStop=null;qbRender();}else if(qbCur>1)qbGoTo(qbCur-1);});
     qbDone.addEventListener('click',closeModal);
     qbForm.addEventListener('submit',e=>{if(qbStop)e.preventDefault();});
+    // Weekends: drop any whose registration has closed, and show the $1,500
+    // feedback rate only for the weekend that offers it (the first program).
+    (function(){
+      const pick=document.getElementById('weekendPick');
+      const fb=document.getElementById('feedbackOpt');
+      if(!pick||!fb)return;
+      const t=new Date(),today=t.getFullYear()+'-'+String(t.getMonth()+1).padStart(2,'0')+'-'+String(t.getDate()).padStart(2,'0');
+      pick.querySelectorAll('.priceopt[data-closes]').forEach(o=>{if(today>=o.dataset.closes)o.remove();});
+      const opts=[...pick.querySelectorAll('input[name="date"]')];
+      if(opts.length===1)opts[0].checked=true;
+      const fbInput=fb.querySelector('input'),std=qbForm.querySelector('input[name="price_option"][value="standard"]');
+      function sync(){
+        const w=opts.find(i=>i.checked);
+        const offer=w?w.dataset.feedback==='1':opts.some(i=>i.dataset.feedback==='1');
+        fb.hidden=!offer;fbInput.disabled=!offer;
+        if(!offer&&fbInput.checked){fbInput.checked=false;std.checked=true;}
+      }
+      opts.forEach(i=>i.addEventListener('change',sync));
+      sync();
+    })();
     qbReset();
   </script>
 </body>

@@ -5,16 +5,29 @@
  */
 require __DIR__ . '/payment-config.php';
 
-// ---- the weekend being sold ----
-// Both names live here, not in payment-config.php, because that file holds the
-// live Stripe key and is never re-uploaded. Change the dates in one place:
-// this is the wording the couple sees on the Stripe page and on their receipt.
-$PRODUCT_NAME          = 'Weekend Marriage Experience — Dec 3-5, Alpine UT (per couple)';
+// ---- the weekends being sold ----
+// Everything about each weekend lives here, not in payment-config.php, because
+// that file holds the live Stripe key and is never re-uploaded.
+//   key      = the exact wording of the choice on the registration form (index.html)
+//   name     = what the couple sees on the Stripe page and on their receipt
+//   closes   = first day registration is shut (the weekend's first day)
+//   feedback = whether the $1,500 feedback rate is offered for this weekend
+//   max      = couples per weekend (null = $MAX_COUPLES from payment-config.php)
+// To add a weekend: add a line here AND a matching choice in index.html.
+$PROGRAMS = array(
+    'December 3rd-5th - Alpine Utah' => array(
+        'name' => 'Weekend Marriage Experience — Dec 3-5, Alpine UT (per couple)',
+        'closes' => '2026-12-03', 'feedback' => true, 'max' => null),
+    'February 4th-6th, 2027 - Sandy Utah' => array(
+        'name' => 'Weekend Marriage Experience — Feb 4-6 2027, Sandy UT (per couple)',
+        'closes' => '2027-02-04', 'feedback' => false, 'max' => null),
+);
+// Paid registrations that name no weekend above (the old November date, which
+// moved to December) count toward this one.
+$LEGACY_PROGRAM = 'December 3rd-5th - Alpine Utah';
 
 // ---- feedback pricing (first program only) ----
-$FEEDBACK_OFFER        = true;      // set false once the first program is done
 $FEEDBACK_PRICE_CENTS  = 150000;    // $1,500.00
-$FEEDBACK_PRODUCT_NAME = 'Weekend Marriage Experience — Dec 3-5, Alpine UT (per couple, feedback rate)';
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') { http_response_code(405); exit('Method not allowed.'); }
 if (!empty($_POST['company'])) { header('Location: ' . $THANK_YOU); exit; } // honeypot
@@ -31,17 +44,26 @@ foreach ($_POST as $k => $v) {
     $metadata[$k] = function_exists('mb_substr') ? mb_substr($v, 0, 480) : substr($v, 0, 480); // Stripe metadata value limit
 }
 
-// ---- capacity check: stop selling once the weekend is full ----
-$paid = count_paid_registrations($STRIPE_SECRET_KEY);
-if ($paid !== null && $paid >= $MAX_COUPLES) {
+// ---- which weekend? It must be one of $PROGRAMS and still open ----
+$chosen = trim((string)($_POST['date'] ?? ''));
+if (!isset($PROGRAMS[$chosen]) || date('Y-m-d') >= $PROGRAMS[$chosen]['closes']) {
+    http_response_code(400);
+    exit('Sorry — registration for that weekend is closed. <a href="index.html">Go back and choose another weekend</a>.');
+}
+$program = $PROGRAMS[$chosen];
+
+// ---- capacity check: stop selling a weekend once it is full ----
+$max  = $program['max'] !== null ? $program['max'] : $MAX_COUPLES;
+$paid = count_paid_for($chosen, $PROGRAMS, $LEGACY_PROGRAM, $STRIPE_SECRET_KEY);
+if ($paid !== null && $paid >= $max) {
     header('Location: sold-out.html');
     exit;
 }
 
-// which price did they choose?
-$wantsFeedbackRate = ($FEEDBACK_OFFER && ($_POST['price_option'] ?? '') === 'feedback');
+// which price did they choose? (feedback rate only where that weekend offers it)
+$wantsFeedbackRate = (!empty($program['feedback']) && ($_POST['price_option'] ?? '') === 'feedback');
 $amount      = $wantsFeedbackRate ? $FEEDBACK_PRICE_CENTS : $PRICE_CENTS;
-$productName = $wantsFeedbackRate ? $FEEDBACK_PRODUCT_NAME : $PRODUCT_NAME;
+$productName = $program['name'] . ($wantsFeedbackRate ? ' — feedback rate' : '');
 $metadata['feedback_agreed'] = $wantsFeedbackRate ? 'YES — owes feedback + review' : 'no';
 $metadata['price_paid']      = '$' . number_format($amount / 100, 2);
 
@@ -78,3 +100,27 @@ if ($res['code'] === 200 && !empty($res['body']['url'])) {
 http_response_code(500);
 $msg = isset($res['body']['error']['message']) ? $res['body']['error']['message'] : 'Unknown error. Check that the Stripe secret key in payment-config.php is correct.';
 exit('Sorry — we could not start checkout right now. (' . esc($msg) . ')');
+
+/**
+ * Paid registrations for one weekend, or null if Stripe can't be reached.
+ * A paid session belongs to the weekend named in its "date" field; one naming
+ * no current weekend belongs to $legacy.
+ */
+function count_paid_for($key, $programs, $legacy, $secret) {
+    $count = 0;
+    $starting_after = '';
+    for ($page = 0; $page < 10; $page++) {           // up to 1000 sessions
+        $path = 'checkout/sessions?limit=100&status=complete';
+        if ($starting_after !== '') { $path .= '&starting_after=' . urlencode($starting_after); }
+        $res = stripe_call('GET', $path, array(), $secret);
+        if ($res['code'] !== 200 || !isset($res['body']['data'])) { return null; }
+        foreach ($res['body']['data'] as $s) {
+            $starting_after = $s['id'];
+            if (!isset($s['payment_status']) || $s['payment_status'] !== 'paid') { continue; }
+            $d = isset($s['metadata']['date']) ? trim((string)$s['metadata']['date']) : '';
+            if ((isset($programs[$d]) ? $d : $legacy) === $key) { $count++; }
+        }
+        if (empty($res['body']['has_more'])) { break; }
+    }
+    return $count;
+}
