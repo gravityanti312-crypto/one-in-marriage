@@ -346,6 +346,56 @@ function survey_couples() {
     usort($out, function ($x, $y) { return strcmp(max($y['a']['at'], $y['b']['at']), max($x['a']['at'], $x['b']['at'])); });
     return $out;
 }
+/* ---------- everything for one couple, in one file (game card download) ---------- */
+/** The survey store, with the couple files rebuilt first if they are older than the code or answers. */
+function fresh_survey_store() {
+    require_once __DIR__ . '/survey-files.php';
+    $built = sf_dir() . '/.built';
+    if (!is_file($built) || @filemtime(__DIR__ . '/survey-files.php') > @filemtime($built) || @filemtime(sf_store_path()) > @filemtime($built)) {
+        $lock = sf_lock(); $store = sf_load(); if (is_array($store)) sf_rebuild($store); sf_unlock($lock);
+    }
+    $store = sf_load();
+    return is_array($store) ? $store : null;
+}
+/** This game's finished-survey couple file: same weekend and the same two emails, else the same two first names. '' if none. */
+function survey_file_for($c, $store) {
+    if (!$store) return '';
+    $match = sf_match($store); $active = sf_active($store); $files = sf_file_names($store, $match);
+    $em = array_values(array_filter(array_map('strtolower', array_map('trim', array_values((array)($c['emails'] ?? []))))));
+    $first = function ($s) { return sf_name_key(preg_split('/\s+/', trim((string)$s))[0] ?? ''); };
+    $fn = [$first($c['names']['partner_a']), $first($c['names']['partner_b'])];
+    $byName = '';
+    foreach ($match as $program => $grp) {
+        if (oim_weekend_key($program) !== oim_weekend_key(program_of($c))) continue;
+        foreach ($grp['couples'] as $cp) {
+            $A = sf_who($active[$cp['a']]['post']); $B = sf_who($active[$cp['b']]['post']);
+            $f = $files['couple'][$cp['a']] ?? '';
+            if (count($em) === 2 && in_array($A['email'], $em, true) && in_array($B['email'], $em, true)) return $f;
+            $sa = sf_name_key($A['first']); $sb = sf_name_key($B['first']);
+            if ($byName === '' && $sa !== '' && $sb !== '' && (($fn[0] === $sa && $fn[1] === $sb) || ($fn[0] === $sb && $fn[1] === $sa))) $byName = $f;
+        }
+    }
+    return $byName;
+}
+/** What the all-info file says about the game itself. */
+function game_facts($c) {
+    $s = summary($c);
+    $nice = function ($d) { $t = strtotime((string)$d); return $t ? date('M j, Y', $t) : (string)$d; };
+    if ($s['started']) $status = !$s['open'] ? 'Starts ' . $nice($s['startDate']) : ($s['finished'] ? 'Complete — all 90 graded' : 'On mission ' . $s['day'] . ' of 90 · ' . $s['graded'] . ' graded');
+    else $status = 'Not started — ' . ((int)$s['committed']['partner_a'] + (int)$s['committed']['partner_b']) . ' of 2 committed' . (!empty($s['startDate']) ? ' · Day 1 proposed: ' . $nice($s['startDate']) : '');
+    $grades = array_fill_keys(GRADES, 0);
+    foreach ($c['grades'] as $g) if (isset($grades[$g['grade'] ?? ''])) $grades[$g['grade']]++;
+    $inv = [];
+    foreach (SLOTS as $slot) {
+        $i = $c['invites'][$slot] ?? null;
+        $inv[$slot] = !$i ? 'not emailed yet' : (($i['ok'] ? 'emailed ' : 'email FAILED ') . $nice($i['at']) . (!empty($i['to']) ? ' to ' . $i['to'] : ''));
+    }
+    $set = $c['settings'] ?? [];
+    return ['names' => $c['names'], 'program' => program_of($c), 'title' => (string)$c['title'], 'status' => $status, 'grades' => $grades,
+        'emails' => ['partner_a' => (string)($c['emails']['partner_a'] ?? ''), 'partner_b' => (string)($c['emails']['partner_b'] ?? '')],
+        'links' => ['partner_a' => game_url($c, 'partner_a'), 'partner_b' => game_url($c, 'partner_b')], 'invites' => $inv,
+        'created' => $nice($c['created']), 'target' => !empty($set['target']) ? $set['target'] . ' ' . (($set['basis'] ?? '') === 'A' ? 'A' : 'A or B') . ' days' : ''];
+}
 function clean_game($g) {
     if (!is_array($g)) fail('That isn\'t a game file.');
     $v = (string)($g['schema_version'] ?? '');
@@ -470,6 +520,14 @@ if (strpos($action, 'admin_') === 0) {
                 if ($gb) out(['ok' => true, 'name' => $gb['name'], 'text' => $gb['text']]);
             }
             out(['ok' => true, 'name' => $file, 'text' => (string)file_get_contents($path)]);
+        case 'admin_couple_file':
+            $c = read_couple((string)($in['id'] ?? ''));
+            if (!$c) fail('That couple was not found.', 404);
+            if (!is_file(__DIR__ . '/survey-files.php') || !is_file(__DIR__ . '/game-builder-file.php')) fail('This needs survey-files.php and game-builder-file.php on the server.', 503);
+            $store = fresh_survey_store();
+            require_once __DIR__ . '/game-builder-file.php';
+            $r = gb_everything($store, survey_file_for($c, $store), dirname(__DIR__) . '/survey-data/couples', game_facts($c));
+            out(['ok' => true, 'name' => $r['name'], 'text' => $r['text']]);
         case 'admin_remove':
             $id = (string)($in['id'] ?? '');
             if (!read_couple($id)) fail('That couple was not found.', 404);

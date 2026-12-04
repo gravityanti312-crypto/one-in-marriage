@@ -294,9 +294,10 @@ function gamesHTML() {
 function gameCard(c) {
     return '<div class="card"><div class="row" style="justify-content:space-between"><div><h3>' + esc(c.names.partner_a) + ' &amp; ' + esc(c.names.partner_b) + '</h3><div class="muted small">' + esc(c.title) + (c.settings.target ? ' · target ' + c.settings.target + ' ' + (c.settings.basis === 'A' ? 'A' : 'A/B') + ' days' : '') + ' · created ' + esc(new Date(c.created).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })) + '</div></div>' + status(c) + '</div>' +
       slotsHTML(c) +
-      (function () { var i = surveyFor(c); return '<div class="slot" style="margin-top:12px"><b>Survey answers — both partners in one file</b><div class="muted small">' +
-        (i >= 0 && surveys[i].file ? 'Everything for the game creator: both partners’ answers, Section 7, emails, phones, weekend and payment. Copy it and paste into ChatGPT, or download the file.</div><div class="row" style="margin-top:8px">' + fileButtons(i) + '</div>'
-          : 'No finished survey from both partners found for this couple yet. Once both finish, the file shows up here.</div>') + '</div>'; })() +
+      (function () { var i = surveyFor(c), has = i >= 0 && surveys[i].file; return '<div class="slot" style="margin-top:12px"><b>Everything for ' + esc(c.names.partner_a) + ' &amp; ' + esc(c.names.partner_b) + ' — one file</b><div class="muted small">' +
+        (has ? 'Both partners’ survey answers, Section 7, emails, phones, payment, weekend, their game and both personal links.' : 'Emails, phones, payment, weekend, their game and both personal links. <b>Survey answers aren’t in yet</b> — no finished survey from both partners matches this couple.') +
+        '</div><div class="row" style="margin-top:8px"><button class="btn primary" data-allinfo="' + c.id + '">⬇︎ Download all their info</button>' +
+        (has ? '<button class="btn sm" data-scopy="' + i + '">Copy for ChatGPT</button>' : '') + '</div></div>'; })() +
       '<div class="row" style="margin-top:12px"><button class="btn sm" data-test="' + c.id + '">Test mode with this game</button></div>' +
       '<details><summary>More</summary><div class="grid2" style="margin-top:10px"><div class="field"><label class="f">' + esc(c.names.partner_a) + '’s email</label><input class="input" data-em="' + c.id + ':partner_a" type="email" value="' + esc((c.emails || {}).partner_a || '') + '"></div><div class="field"><label class="f">' + esc(c.names.partner_b) + '’s email</label><input class="input" data-em="' + c.id + ':partner_b" type="email" value="' + esc((c.emails || {}).partner_b || '') + '"></div></div>' +
       '<div class="row"><button class="btn sm" data-saveem="' + c.id + '">Save emails</button><button class="btn sm" data-relink="' + c.id + ':partner_a">New link for ' + esc(c.names.partner_a) + '</button><button class="btn sm" data-relink="' + c.id + ':partner_b">New link for ' + esc(c.names.partner_b) + '</button><button class="btn sm danger" data-remove="' + c.id + '">Remove game</button></div>' +
@@ -370,6 +371,10 @@ function wire() {
   $$('[data-tab]').forEach(function (b) { b.onclick = function () { tab = b.getAttribute('data-tab'); if (tab !== 'new') { prefill = null; } render(); }; });
   $('#testStarter').onclick = function () { startTest(null, { partner_a: 'Alex', partner_b: 'Jordan' }, { basis: 'A+B', target: 60 }); };
   $$('[data-sfile]').forEach(function (b) { b.onclick = function () { getFile(+b.getAttribute('data-sfile')).then(function (r) { download(r.name, r.text); }, function (e) { toast(e.message); }); }; });
+  $$('[data-allinfo]').forEach(function (b) { b.onclick = function () {
+    b.disabled = true; toast('Putting their file together…');
+    api({ action: 'admin_couple_file', id: b.getAttribute('data-allinfo') }).then(function (r) { b.disabled = false; if (!r.ok) return toast(r.error); download(r.name, r.text); toast('Downloaded ' + r.name); });
+  }; });
   $$('[data-scopy]').forEach(function (b) { b.onclick = function () { copyFile(+b.getAttribute('data-scopy')); }; });
   $$('[data-setup]').forEach(function (b) { b.onclick = function () { var s = surveys[+b.getAttribute('data-setup')]; prefill = { na: s.a.first, nb: s.b.first, ea: s.a.email, eb: s.b.email, label: s.a.first + ' & ' + s.b.first, program: s.program }; newGame = null; tab = 'new'; render(); window.scrollTo(0, 0); }; });
   $$('[name=gm]').forEach(function (r) { r.onchange = function () { $('#fileBox').classList.toggle('hidden', !(r.value === 'file' && r.checked)); if (r.value === 'builtin' && r.checked && newGame) { newGame = null; render(); } }; });
