@@ -122,6 +122,43 @@ function message(c, slot) {
 }
 function niceDate(s) { if (!s) return ''; var p = s.slice(0, 10).split('-'); return new Date(+p[0], +p[1] - 1, +p[2]).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }); }
 function when(iso) { try { var d = new Date(iso); return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ' ' + d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }); } catch (e) { return ''; } }
+/* The couple's game builder file (both partners' answers in one file).
+   A game is linked to its finished survey by the two emails and the weekend,
+   else by the two first names and the weekend. */
+function surveyFor(c) {
+  var em = [lc((c.emails || {}).partner_a), lc((c.emails || {}).partner_b)], nm = [lc(c.names.partner_a), lc(c.names.partner_b)];
+  var same = surveys.filter(function (s) { return sameWk(s.program, c.program); });
+  var hit = same.filter(function (s) { return em[0] && em[1] && em.indexOf(lc(s.a.email)) >= 0 && em.indexOf(lc(s.b.email)) >= 0; })[0];
+  if (!hit) hit = same.filter(function (s) { var a = lc(s.a.first), b = lc(s.b.first); return (nm[0].indexOf(a) === 0 && nm[1].indexOf(b) === 0) || (nm[0].indexOf(b) === 0 && nm[1].indexOf(a) === 0); })[0];
+  return hit ? surveys.indexOf(hit) : -1;
+}
+function fileButtons(i) {
+  return '<button class="btn sm primary" data-scopy="' + i + '">Copy for ChatGPT</button><button class="btn sm" data-sfile="' + i + '">Download game builder file</button>';
+}
+function getFile(i) {
+  return api({ action: 'admin_survey_file', file: surveys[i].file }).then(function (r) { if (!r.ok) throw new Error(r.error || 'The file couldn’t be loaded.'); return r; });
+}
+// Safari only allows copying during the tap itself, so the clipboard is handed a
+// promise of the text while the file is still loading.
+function copyFile(i) {
+  var p = getFile(i), msg = 'Copied — paste it into ChatGPT';
+  var bad = function (e) { toast(e && e.message ? e.message : 'Couldn’t copy. Use Download instead.'); };
+  // If this browser won't copy, the old way, then the file is downloaded instead.
+  var last = function (r) {
+    var ta = document.createElement('textarea'), ok = false;
+    ta.value = r.text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select();
+    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    ta.remove();
+    if (ok) return toast(msg);
+    download(r.name, r.text); toast('This browser won’t copy, so the file was downloaded. Drag it into ChatGPT.');
+  };
+  var plain = function () { p.then(function (r) { if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(r.text).then(function () { toast(msg); }, function () { last(r); }); else last(r); }, bad); };
+  toast('Getting their answers…');
+  if (window.isSecureContext && navigator.clipboard && navigator.clipboard.write && window.ClipboardItem) {
+    try { navigator.clipboard.write([new ClipboardItem({ 'text/plain': p.then(function (r) { return new Blob([r.text], { type: 'text/plain' }); }) })]).then(function () { toast(msg); }, plain); return; } catch (e) {}
+  }
+  plain();
+}
 function download(name, text) { var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/markdown' })); a.download = name; document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 500); }
 
 /* ---------- login ---------- */
@@ -214,7 +251,7 @@ function render() {
   wire();
 }
 function surveysHTML() {
-  var h = '<div class="card"><div class="kicker">Finished surveys</div><h2 style="margin:4px 0 6px">Couples where both partners finished</h2><p class="muted small" style="margin-top:0">Newest first. Download a couple’s <b>game builder file</b> — one file with both partners’ answers, Section 7, emails, phones, weekend and payment, plus instructions for the game creator. When the game creator gives you the .json, drop it on the green box above. The full answers and spreadsheet stay on <a href="responses.php">the survey responses page</a>.</p>';
+  var h = '<div class="card"><div class="kicker">Finished surveys</div><h2 style="margin:4px 0 6px">Couples where both partners finished</h2><p class="muted small" style="margin-top:0">Newest first. <b>Copy for ChatGPT</b> or download a couple’s <b>game builder file</b> — one file with both partners’ answers, Section 7, emails, phones, weekend and payment, plus instructions for the game creator. When the game creator gives you the .json, drop it on the green box above. The full answers and spreadsheet stay on <a href="responses.php">the survey responses page</a>.</p>';
   var list = shownSurveys();
   if (!list.length && weekend) h += '<div class="empty">No completed couples for ' + esc(wkDate(weekend)) + ' yet.</div>';
   else if (!list.length) h += '<div class="empty">No completed couples yet. Each partner fills in the survey from <a href="links.html">the links page</a>; when both have finished they appear here.</div>';
@@ -222,7 +259,7 @@ function surveysHTML() {
     var i = surveys.indexOf(s);
     return '<div class="srow"><div><b>' + esc(s.a.first + ' ' + s.a.last) + ' &amp; ' + esc(s.b.first + ' ' + s.b.last) + '</b> ' + (s.hasGame ? '<span class="pill ok">Game created</span>' : '<span class="pill">Needs a game</span>') +
       '<div class="muted small">' + esc(s.program) + ' · finished ' + esc(when(s.a.at > s.b.at ? s.a.at : s.b.at)) + '</div></div><div class="row">' +
-      (s.file ? '<button class="btn sm' + (s.hasGame ? '' : ' primary') + '" data-sfile="' + i + '">Download game builder file</button>' : '') + (s.hasGame ? '' : '<button class="btn sm" data-setup="' + i + '">Set up by hand</button>') + '</div></div>';
+      (s.file ? fileButtons(i) : '') + (s.hasGame ? '' : '<button class="btn sm" data-setup="' + i + '">Set up by hand</button>') + '</div></div>';
   }).join('');
   return h + '</div>';
 }
@@ -257,6 +294,9 @@ function gamesHTML() {
 function gameCard(c) {
     return '<div class="card"><div class="row" style="justify-content:space-between"><div><h3>' + esc(c.names.partner_a) + ' &amp; ' + esc(c.names.partner_b) + '</h3><div class="muted small">' + esc(c.title) + (c.settings.target ? ' · target ' + c.settings.target + ' ' + (c.settings.basis === 'A' ? 'A' : 'A/B') + ' days' : '') + ' · created ' + esc(new Date(c.created).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })) + '</div></div>' + status(c) + '</div>' +
       slotsHTML(c) +
+      (function () { var i = surveyFor(c); return '<div class="slot" style="margin-top:12px"><b>Survey answers — both partners in one file</b><div class="muted small">' +
+        (i >= 0 && surveys[i].file ? 'Everything for the game creator: both partners’ answers, Section 7, emails, phones, weekend and payment. Copy it and paste into ChatGPT, or download the file.</div><div class="row" style="margin-top:8px">' + fileButtons(i) + '</div>'
+          : 'No finished survey from both partners found for this couple yet. Once both finish, the file shows up here.</div>') + '</div>'; })() +
       '<div class="row" style="margin-top:12px"><button class="btn sm" data-test="' + c.id + '">Test mode with this game</button></div>' +
       '<details><summary>More</summary><div class="grid2" style="margin-top:10px"><div class="field"><label class="f">' + esc(c.names.partner_a) + '’s email</label><input class="input" data-em="' + c.id + ':partner_a" type="email" value="' + esc((c.emails || {}).partner_a || '') + '"></div><div class="field"><label class="f">' + esc(c.names.partner_b) + '’s email</label><input class="input" data-em="' + c.id + ':partner_b" type="email" value="' + esc((c.emails || {}).partner_b || '') + '"></div></div>' +
       '<div class="row"><button class="btn sm" data-saveem="' + c.id + '">Save emails</button><button class="btn sm" data-relink="' + c.id + ':partner_a">New link for ' + esc(c.names.partner_a) + '</button><button class="btn sm" data-relink="' + c.id + ':partner_b">New link for ' + esc(c.names.partner_b) + '</button><button class="btn sm danger" data-remove="' + c.id + '">Remove game</button></div>' +
@@ -329,7 +369,8 @@ function readGame(f, say) {
 function wire() {
   $$('[data-tab]').forEach(function (b) { b.onclick = function () { tab = b.getAttribute('data-tab'); if (tab !== 'new') { prefill = null; } render(); }; });
   $('#testStarter').onclick = function () { startTest(null, { partner_a: 'Alex', partner_b: 'Jordan' }, { basis: 'A+B', target: 60 }); };
-  $$('[data-sfile]').forEach(function (b) { b.onclick = function () { var s = surveys[+b.getAttribute('data-sfile')]; api({ action: 'admin_survey_file', file: s.file }).then(function (r) { if (!r.ok) return toast(r.error); download(r.name, r.text); }); }; });
+  $$('[data-sfile]').forEach(function (b) { b.onclick = function () { getFile(+b.getAttribute('data-sfile')).then(function (r) { download(r.name, r.text); }, function (e) { toast(e.message); }); }; });
+  $$('[data-scopy]').forEach(function (b) { b.onclick = function () { copyFile(+b.getAttribute('data-scopy')); }; });
   $$('[data-setup]').forEach(function (b) { b.onclick = function () { var s = surveys[+b.getAttribute('data-setup')]; prefill = { na: s.a.first, nb: s.b.first, ea: s.a.email, eb: s.b.email, label: s.a.first + ' & ' + s.b.first, program: s.program }; newGame = null; tab = 'new'; render(); window.scrollTo(0, 0); }; });
   $$('[name=gm]').forEach(function (r) { r.onchange = function () { $('#fileBox').classList.toggle('hidden', !(r.value === 'file' && r.checked)); if (r.value === 'builtin' && r.checked && newGame) { newGame = null; render(); } }; });
   if ($('#gf')) $('#gf').onchange = function () { readGame(this.files[0], function (m) { $('#gInfo').textContent = m; }); };
