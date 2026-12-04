@@ -115,10 +115,17 @@ function copy(text, msg) {
   if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(function () { toast(msg); }, function () { prompt('Copy this:', text); });
   else prompt('Copy this:', text);
 }
-function message(c, slot) {
-  var me = c.names[slot], other = c.names[slot === 'partner_a' ? 'partner_b' : 'partner_a'];
+function first(n) { return String(n || '').trim().split(/\s+/)[0]; }
+function message(c, slot, unsigned) {
+  var me = first(c.names[slot]), other = first(c.names[slot === 'partner_a' ? 'partner_b' : 'partner_a']);
   return 'Hi ' + me + '! Here is your personal Mission Control link for your 90-day game:\n\n' + linkFor(c.keys[slot]) +
-    '\n\nIt is your own login, so please don’t share it — ' + other + ' has their own. Open it on your phone and bookmark it.\n\nFirst step: choose Day 1 together and commit to your commitments on your own phone.\n\nJacques';
+    '\n\nIt is your own login, so please don’t share it — ' + other + ' has their own. Open it on your phone and bookmark it.\n\nFirst step: choose Day 1 together and commit to your commitments on your own phone.' + (unsigned ? '' : '\n\nJacques');
+}
+/* An email from your own email app (Gmail, Mail…): address, subject and the
+   same message as "Copy text message", ready to send. */
+function mailtoFor(c, slot) {
+  return 'mailto:' + encodeURIComponent((c.emails || {})[slot] || '').replace(/%40/g, '@') +
+    '?subject=' + encodeURIComponent('Your Mission Control game — ONE in Marriage') + '&body=' + encodeURIComponent(message(c, slot, true));
 }
 function niceDate(s) { if (!s) return ''; var p = s.slice(0, 10).split('-'); return new Date(+p[0], +p[1] - 1, +p[2]).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }); }
 function when(iso) { try { var d = new Date(iso); return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ' ' + d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }); } catch (e) { return ''; } }
@@ -226,7 +233,7 @@ function slotsHTML(c) {
     var em = c.emails && c.emails[s];
     return '<div class="slot"><b>' + esc(c.names[s]) + (c.committed && c.committed[s] ? ' <span class="pill ok">committed</span>' : '') + '</b><div class="muted small">' + (em ? esc(em) : 'No email on file') + '</div>' +
       '<div style="margin-top:6px">' + inviteLine(c, s) + '</div><div class="linkbox">' + esc(linkFor(c.keys[s])) + '</div>' +
-      '<div class="row">' + (em ? '<button class="btn sm primary" data-invite="' + c.id + ':' + s + '">' + (c.invites && c.invites[s] ? 'Email again' : 'Email invitation') + '</button>' : '') + '<button class="btn sm" data-copy="' + c.id + ':' + s + '">Copy link</button><button class="btn sm" data-msg="' + c.id + ':' + s + '">Copy text message</button></div></div>';
+      '<div class="row">' + (em ? '<button class="btn sm primary" data-invite="' + c.id + ':' + s + '">' + (c.invites && c.invites[s] ? 'Email again' : 'Email invitation') + '</button>' : '') + (em ? '<a class="btn sm" href="' + esc(mailtoFor(c, s)) + '" title="Opens your own email app with the address, subject and link filled in">Email from my app</a>' : '') + '<button class="btn sm" data-copy="' + c.id + ':' + s + '">Copy link</button><button class="btn sm" data-msg="' + c.id + ':' + s + '">Copy text message</button></div></div>';
   }).join('') + '</div>';
 }
 
