@@ -357,6 +357,43 @@ function sf_restore_entry(&$store, $entry) {
     sf_settle_entry($store, $entry);
 }
 
+/**
+ * Move a person to another weekend: every submission of theirs (the backup
+ * copies too), and the weekend in their answers, so sending again later keeps
+ * them there. If they already have answers in that weekend, the two are joined
+ * and the newest wins. Returns an error message, or '' on success.
+ */
+function sf_move_entry(&$store, $entry, $program) {
+    $program = trim((string)$program);
+    $active = sf_active($store);
+    if ($program === '') { return 'Pick a weekend.'; }
+    if (!isset($active[$entry])) { return 'That person is no longer on the list.'; }
+    if ($active[$entry]['program'] === $program) { return 'They are already in that weekend.'; }
+
+    // the same person may already have answers in that weekend
+    $target = $entry;
+    $me = sf_who($active[$entry]['post']);
+    foreach ($active as $e => $s) {
+        if ($e === $entry || $s['program'] !== $program) { continue; }
+        $sw = sf_who($s['post']);
+        if ($sw['email'] === $me['email'] && sf_same_person($sw, $me)) { $target = $e; break; }
+    }
+
+    foreach ($store['subs'] as $i => $s) {
+        if ($s['entry'] !== $entry) { continue; }
+        $store['subs'][$i]['program'] = $program;
+        $store['subs'][$i]['post']['course'] = $program;
+        $store['subs'][$i]['entry'] = $target;
+        if ($s['status'] === 'removed') { $store['subs'][$i]['status'] = 'replaced'; }
+    }
+    // a hand pairing belongs to the old weekend
+    $store['pairs'] = array_values(array_filter($store['pairs'], function ($p) use ($entry) {
+        return $p[0] !== $entry && $p[1] !== $entry;
+    }));
+    sf_settle_entry($store, $target);
+    return '';
+}
+
 /* ======================================================================
    Finding couples
    ====================================================================== */

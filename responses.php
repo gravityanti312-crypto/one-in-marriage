@@ -24,6 +24,10 @@ if ($PASSWORD === '' || $PASSWORD === 'CHANGE_THIS_PASSWORD') {
 }
 
 require __DIR__ . '/survey-files.php';
+// The weekends, for moving someone who picked the wrong one. Optional: without
+// weekends.php the page works as before, just with no Move button.
+if (is_file(__DIR__ . '/weekends.php')) { require_once __DIR__ . '/weekends.php'; }
+$WEEKENDS = function_exists('oim_weekends') ? oim_weekends() : [];
 
 $pw = $_POST['pw'] ?? '';
 $ok = ($pw !== '' && hash_equals($PASSWORD, $pw));
@@ -90,6 +94,11 @@ if ($ok) {
             sf_remove_entry($store, $e);
             $changed = true;
             $notice = 'Removed ' . h($nameOf($e)) . '. Their answers are kept in the backup; "Put back" is at the bottom of the page.';
+        } elseif ($act === 'move' && $e !== '') {
+            $to = function_exists('oim_weekend_find') ? oim_weekend_find((string)($_POST['to'] ?? '')) : '';
+            $err = $to === '' ? 'That weekend is not on the survey.' : sf_move_entry($store, $e, $to);
+            if ($err !== '') { $notice = h($err); $noticeBad = true; }
+            else { $changed = true; $notice = 'Moved ' . h($nameOf($e)) . ' to ' . h($to) . '. If their partner is in that weekend, they are paired automatically.'; }
         } elseif ($act === 'restore' && $e !== '') {
             sf_restore_entry($store, $e);
             $changed = true;
@@ -203,6 +212,7 @@ if ($ok && !$broken) { foreach ($store['subs'] as $s) { if ($s['status'] !== 'ac
  .meta.how{color:#6a7560}
  .acts{display:flex;gap:6px;align-items:center;flex-shrink:0;margin:0}
  .row button{min-height:36px;padding:0 14px;font-size:.84rem}
+ .movef select{min-height:36px;padding:0 8px;border:1px solid var(--line);border-radius:10px;background:#fff;font:inherit;font-size:.8rem;color:var(--muted)}
  .tag{font-size:.68rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;padding:4px 9px;border-radius:999px;background:var(--sage-soft);color:var(--sage-deep);white-space:nowrap}
  .tag.wait{background:#f6efe0;color:#8a6c3d}
  .subhead{margin:16px 0 8px;font-size:.78rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
@@ -453,6 +463,18 @@ if ($ok && !$broken) { foreach ($store['subs'] as $s) { if ($s['status'] !== 'ac
               <button type="submit" name="act" value="remove" class="quiet"
                 onclick="return confirm('Remove <?php echo h(addslashes(sf_name_of($w))); ?> from this program? Their answers are kept in the backup and you can put them back.')">Remove</button>
             </form>
+            <?php $others = array_values(array_filter($WEEKENDS, function ($x) use ($program) { return $x !== $program; })); ?>
+            <?php if ($others): ?>
+              <form method="POST" class="acts movef">
+                <?php echo pwfield(); ?>
+                <input type="hidden" name="e" value="<?php echo h($e); ?>">
+                <select name="to" aria-label="Weekend to move <?php echo h(sf_name_of($w)); ?> to">
+                  <?php foreach ($others as $x): ?><option value="<?php echo h($x); ?>"><?php echo h(sf_program_short($x)); ?></option><?php endforeach; ?>
+                </select>
+                <button type="submit" name="act" value="move" class="quiet"
+                  onclick="return confirm('Move <?php echo h(addslashes(sf_name_of($w))); ?> to the weekend you picked? Their answers move with them.')">Move</button>
+              </form>
+            <?php endif; ?>
           </div>
         <?php endforeach; ?>
       </div>
