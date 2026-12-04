@@ -461,6 +461,14 @@ if (strpos($action, 'admin_') === 0) {
             }
             $path = dirname(__DIR__) . '/survey-data/couples/' . $file;
             if (!is_file($path)) fail('That couple file isn\'t there yet. Open the survey responses page once so it rebuilds, then try again.', 404);
+            // The game builder file: the couple file plus instructions for the game
+            // creator, the weekend, phones and payment — one file for Brett.
+            if (is_file(__DIR__ . '/game-builder-file.php')) {
+                require_once __DIR__ . '/game-builder-file.php';
+                $store = sf_load();
+                $gb = is_array($store) ? gb_for_file($store, $file, dirname($path)) : null;
+                if ($gb) out(['ok' => true, 'name' => $gb['name'], 'text' => $gb['text']]);
+            }
             out(['ok' => true, 'name' => $file, 'text' => (string)file_get_contents($path)]);
         case 'admin_remove':
             $id = (string)($in['id'] ?? '');

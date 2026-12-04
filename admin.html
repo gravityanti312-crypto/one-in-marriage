@@ -54,6 +54,13 @@ label.f{display:block;font-weight:700;font-size:14px;margin:0 0 6px}
 .slot{border:1px solid var(--line);border-radius:16px;padding:12px;background:var(--cream)}
 .slot b{display:block}
 .linkbox{font-family:ui-monospace,Menlo,monospace;font-size:12px;word-break:break-all;color:var(--body);background:#fff;border:1px dashed var(--line);border-radius:10px;padding:6px 8px;margin:6px 0 8px}
+.drop{display:flex;align-items:center;gap:14px;border:2px dashed var(--sage);border-radius:22px;padding:18px 20px;background:var(--sage-soft);margin-top:16px;cursor:pointer}
+.drop.over{background:#dfe9d3;border-style:solid}
+.drop b{display:block;font-size:17px}
+.drop .ic{font-size:30px;flex:none}
+.drop input{position:absolute;width:1px;height:1px;opacity:0}
+.matched{border-radius:14px;padding:12px 14px;margin:0 0 14px;background:var(--sage-soft);color:var(--sage-deep);font-weight:600}
+.matched.warn{background:#f6e2dc;color:var(--red)}
 .empty{border:1.5px dashed var(--line);border-radius:18px;padding:22px;text-align:center;color:var(--muted)}
 .err{color:var(--red);font-weight:600;margin-top:8px}
 .toast{position:fixed;left:16px;right:16px;bottom:22px;display:flex;justify-content:center;pointer-events:none;z-index:9}
@@ -191,7 +198,8 @@ function render() {
   $('#signOut').classList.remove('hidden');
   var ready = shownSurveys().filter(function (s) { return !s.hasGame; });
   var h = '<div class="row" style="justify-content:space-between"><div><div class="kicker">Admin</div><h1 style="margin-top:4px">Mission Control</h1></div><div class="row"><button class="btn" id="testStarter">Test mode: starter game</button></div></div>';
-  h += '<details class="card"' + (couples.length ? '' : ' open') + '><summary style="margin:0">How it works \u2014 survey to game in 5 steps</summary><div class="flow"><div><b><i>1</i>Survey</b><span>Each partner fills in THE 90 survey on their phone.</span></div><div class="' + (ready.length ? 'here' : '') + '"><b><i>2</i>Couple file</b><span>When both finish, they appear under “Finished surveys”. Download the couple file.</span></div><div><b><i>3</i>Game creator</b><span>Run the couple file through the game-creator skill. It makes the game JSON.</span></div><div><b><i>4</i>Upload here</b><span>“Set up their game”, choose the JSON, create.</span></div><div><b><i>5</i>Invitations</b><span>Each partner is emailed their own login link.</span></div></div></details>';
+  h += '<details class="card"' + (couples.length ? '' : ' open') + '><summary style="margin:0">How it works \u2014 survey to game in 5 steps</summary><div class="flow"><div><b><i>1</i>Survey</b><span>Each partner fills in THE 90 survey on their phone.</span></div><div class="' + (ready.length ? 'here' : '') + '"><b><i>2</i>One file</b><span>When both finish, they appear under “Finished surveys”. Download their game builder file — everything is in it.</span></div><div><b><i>3</i>Game creator</b><span>Give that one file to the game creator. It makes the game .json.</span></div><div><b><i>4</i>Drop it here</b><span>Drop the .json on the green box. The couple, emails and weekend fill in by themselves.</span></div><div><b><i>5</i>Create &amp; email</b><span>Press Create — each partner is emailed their own login link.</span></div></div></details>';
+  if (tab !== 'new' || !newGame) h += '<label class="drop" id="drop"><span class="ic" aria-hidden="true">⬇︎</span><span><b>Got a finished game? Drop the .json file here</b><span class="muted small">Or tap to choose it. The site finds the couple from their emails and fills everything in.</span></span><input type="file" id="dropFile" accept=".json,application/json"></label>';
   if (mailReady === false) h += '<div class="card" style="border-color:#e5c3b9"><b>Email isn’t available on this server.</b> <span class="muted">Games still work — copy each link and text it instead.</span></div>';
   if (justMade) {
     var c = justMade;
@@ -206,7 +214,7 @@ function render() {
   wire();
 }
 function surveysHTML() {
-  var h = '<div class="card"><div class="kicker">Finished surveys</div><h2 style="margin:4px 0 6px">Couples where both partners finished</h2><p class="muted small" style="margin-top:0">Newest first. Download the couple file for the game creator, then set up their game here. The full answers and spreadsheet stay on <a href="responses.php">the survey responses page</a>.</p>';
+  var h = '<div class="card"><div class="kicker">Finished surveys</div><h2 style="margin:4px 0 6px">Couples where both partners finished</h2><p class="muted small" style="margin-top:0">Newest first. Download a couple’s <b>game builder file</b> — one file with both partners’ answers, Section 7, emails, phones, weekend and payment, plus instructions for the game creator. When the game creator gives you the .json, drop it on the green box above. The full answers and spreadsheet stay on <a href="responses.php">the survey responses page</a>.</p>';
   var list = shownSurveys();
   if (!list.length && weekend) h += '<div class="empty">No completed couples for ' + esc(wkDate(weekend)) + ' yet.</div>';
   else if (!list.length) h += '<div class="empty">No completed couples yet. Each partner fills in the survey from <a href="links.html">the links page</a>; when both have finished they appear here.</div>';
@@ -214,7 +222,7 @@ function surveysHTML() {
     var i = surveys.indexOf(s);
     return '<div class="srow"><div><b>' + esc(s.a.first + ' ' + s.a.last) + ' &amp; ' + esc(s.b.first + ' ' + s.b.last) + '</b> ' + (s.hasGame ? '<span class="pill ok">Game created</span>' : '<span class="pill">Needs a game</span>') +
       '<div class="muted small">' + esc(s.program) + ' · finished ' + esc(when(s.a.at > s.b.at ? s.a.at : s.b.at)) + '</div></div><div class="row">' +
-      (s.file ? '<button class="btn sm" data-sfile="' + i + '">Download couple file</button>' : '') + (s.hasGame ? '' : '<button class="btn sm primary" data-setup="' + i + '">Set up their game →</button>') + '</div></div>';
+      (s.file ? '<button class="btn sm' + (s.hasGame ? '' : ' primary') + '" data-sfile="' + i + '">Download game builder file</button>' : '') + (s.hasGame ? '' : '<button class="btn sm" data-setup="' + i + '">Set up by hand</button>') + '</div></div>';
   }).join('');
   return h + '</div>';
 }
@@ -222,7 +230,8 @@ function newHTML() {
   var P = prefill || {}, gA = newGame && newGame.partners[0], gB = newGame && newGame.partners[1];
   var nA = P.na || (gA && gA.display_name) || '', nB = P.nb || (gB && gB.display_name) || '';
   var eA = P.ea || (gA && gA.email) || '', eB = P.eb || (gB && gB.email) || '';
-  return '<div class="card"><div class="kicker">New game</div><h2 style="margin:4px 0 14px">' + (P.label ? 'Set up a game for ' + esc(P.label) : 'Set up a game') + '</h2>' +
+  var banner = P.note ? '<div class="matched' + (P.warn ? ' warn' : '') + '">' + P.note + '</div>' : '';
+  return '<div class="card"><div class="kicker">New game</div><h2 style="margin:4px 0 14px">' + (P.label ? 'Set up a game for ' + esc(P.label) : 'Set up a game') + '</h2>' + banner +
     '<div class="field"><label class="f" for="wk">Weekend</label><select class="input" id="wk"><option value="">Choose the weekend…</option>' +
       programs.map(function (w) { return '<option value="' + esc(w) + '"' + (sameWk(w, P.program || weekend) ? ' selected' : '') + '>' + esc(w) + '</option>'; }).join('') + '</select></div>' +
     '<div class="field"><label class="f">Game</label><div class="seg"><label><input type="radio" name="gm" value="file"' + (newGame || P.label ? ' checked' : '') + '>Their game file (.json from the game creator)</label><label><input type="radio" name="gm" value="builtin"' + (newGame || P.label ? '' : ' checked') + '>Starter game — Operation ONE</label></div>' +
@@ -232,7 +241,7 @@ function newHTML() {
     '<div class="grid2"><div class="field"><label class="f" for="bs">Target</label><select class="input" id="bs"><option value="A+B">A or B days</option><option value="A">A days only</option><option value="">No target yet</option></select></div><div class="field"><label class="f" for="tg">Number of days (1–90)</label><input class="input" type="number" id="tg" min="1" max="90" value="60"></div></div>' +
     (newGame && newGame.budget_plans && newGame.budget_plans.length > 1 ? '<div class="field"><label class="f" for="bp">Rewards budget</label><select class="input" id="bp">' + newGame.budget_plans.map(function (p) { return '<option value="' + esc(p.id) + '">' + esc(p.id) + (p.total_cap_minor ? ' — up to $' + (p.total_cap_minor / 100) : ' — $0') + '</option>'; }).join('') + '</select></div>' : '') +
     '<label class="check"><input type="checkbox" id="send" checked><span><b>Email each partner their personal login link now</b><span class="muted small" style="display:block">You can also send or resend later from the Games tab.</span></span></label>' +
-    '<div class="row" style="margin-top:16px"><button class="btn primary" id="create">Create the game</button><button class="btn sm" id="testNew"' + (newGame ? '' : ' disabled') + '>Test this game file first</button></div><p class="err hidden" id="cErr"></p></div>';
+    '<div class="row" style="margin-top:16px"><button class="btn primary" id="create">' + (newGame ? 'Create game &amp; email both' : 'Create the game') + '</button><button class="btn sm" id="testNew"' + (newGame ? '' : ' disabled') + '>Test this game file first</button></div><p class="err hidden" id="cErr"></p></div>';
 }
 function gamesHTML() {
   if (!couples.length) return '<div class="empty" style="margin-top:16px">No games yet. Start from <b>Finished surveys</b> or <b>+ New game</b>.</div>';
@@ -270,6 +279,52 @@ function afterSend(r, who) {
   if (bad.length) toast(r.sent[bad[0]].error); else if (Object.keys(r.sent || {}).length) toast('Invitation' + (Object.keys(r.sent).length > 1 ? 's' : '') + ' emailed' + (who ? ' to ' + who : '') + '.');
 }
 
+/* ---------- a finished game file, dropped or chosen ----------
+   Reads the .json, checks it, then finds the couple: the finished survey with the
+   same two emails (either order), else the same two first names. Names, emails
+   and weekend come from that survey, in the game file's A/B order. */
+function lc(s) { return String(s || '').trim().toLowerCase(); }
+function matchSurvey(g) {
+  var ga = lc(g.partners[0].email), gb = lc(g.partners[1].email), na = lc(g.partners[0].display_name), nb = lc(g.partners[1].display_name);
+  var hit = null, flip = false, how = '';
+  surveys.forEach(function (s) {
+    if (hit) return;
+    var sa = lc(s.a.email), sb = lc(s.b.email);
+    if (ga && gb && ga === sa && gb === sb) { hit = s; how = 'emails'; }
+    else if (ga && gb && ga === sb && gb === sa) { hit = s; flip = true; how = 'emails'; }
+  });
+  if (!hit) surveys.forEach(function (s) {
+    if (hit) return;
+    var fa = lc(s.a.first), fb = lc(s.b.first);
+    if (na && nb && na.indexOf(fa) === 0 && nb.indexOf(fb) === 0) { hit = s; how = 'names'; }
+    else if (na && nb && na.indexOf(fb) === 0 && nb.indexOf(fa) === 0) { hit = s; flip = true; how = 'names'; }
+  });
+  return hit ? { s: hit, flip: flip, how: how } : null;
+}
+function readGame(f, say) {
+  if (!f) return;
+  if (!/\.json$/i.test(f.name) && f.type !== 'application/json') return say('That’s not the game file. Drop the .json the game creator made (not the .md, .pdf or .zip).');
+  var rd = new FileReader();
+  rd.onload = function () {
+    var g; try { g = JSON.parse(rd.result); } catch (e) { return say('That file isn’t valid JSON.'); }
+    if (['1.0.0', '2.0.0', '2.1.0', '2.2.0'].indexOf(g.schema_version) < 0) return say('This game file is version ' + (g.schema_version || '(none)') + '. The site reads versions 1.0.0, 2.0.0, 2.1.0 and 2.2.0. Send the file to Ryan so the game can be updated for it.');
+    if (!Array.isArray(g.missions) || g.missions.length !== 90 || !Array.isArray(g.partners) || g.partners.length !== 2) return say('That doesn’t look like a complete 90-day game file.');
+    newGame = g;
+    var m = matchSurvey(g), pa = g.partners[0], pb = g.partners[1];
+    if (m) {
+      var A = m.flip ? m.s.b : m.s.a, B = m.flip ? m.s.a : m.s.b;
+      prefill = { na: A.first || pa.display_name, nb: B.first || pb.display_name, ea: A.email || pa.email || '', eb: B.email || pb.email || '', label: A.first + ' & ' + B.first, program: m.s.program,
+        note: (m.s.hasGame ? '⚠︎ ' : '✓ ') + 'Matched to ' + esc(A.first + ' ' + A.last) + ' &amp; ' + esc(B.first + ' ' + B.last) + ' by their ' + m.how + ' — ' + esc(wkDate(m.s.program)) + '. Names, emails and weekend are filled in.' +
+          (m.s.hasGame ? ' <b>They already have a game for this weekend</b> — this makes a second one.' : ' Check them and press Create.'), warn: m.s.hasGame };
+    } else {
+      prefill = { na: pa.display_name || '', nb: pb.display_name || '', ea: pa.email || '', eb: pb.email || '', label: (pa.display_name || '') + ' & ' + (pb.display_name || ''), program: weekend,
+        note: 'No finished survey has these emails or names, so check the names, emails and weekend before you create it.', warn: true };
+    }
+    tab = 'new'; render(); window.scrollTo(0, 0);
+  };
+  rd.readAsText(f);
+}
+
 /* ---------- wiring ---------- */
 function wire() {
   $$('[data-tab]').forEach(function (b) { b.onclick = function () { tab = b.getAttribute('data-tab'); if (tab !== 'new') { prefill = null; } render(); }; });
@@ -277,17 +332,15 @@ function wire() {
   $$('[data-sfile]').forEach(function (b) { b.onclick = function () { var s = surveys[+b.getAttribute('data-sfile')]; api({ action: 'admin_survey_file', file: s.file }).then(function (r) { if (!r.ok) return toast(r.error); download(r.name, r.text); }); }; });
   $$('[data-setup]').forEach(function (b) { b.onclick = function () { var s = surveys[+b.getAttribute('data-setup')]; prefill = { na: s.a.first, nb: s.b.first, ea: s.a.email, eb: s.b.email, label: s.a.first + ' & ' + s.b.first, program: s.program }; newGame = null; tab = 'new'; render(); window.scrollTo(0, 0); }; });
   $$('[name=gm]').forEach(function (r) { r.onchange = function () { $('#fileBox').classList.toggle('hidden', !(r.value === 'file' && r.checked)); if (r.value === 'builtin' && r.checked && newGame) { newGame = null; render(); } }; });
-  if ($('#gf')) $('#gf').onchange = function () {
-    var f = this.files[0]; if (!f) return; var rd = new FileReader();
-    rd.onload = function () {
-      var g; try { g = JSON.parse(rd.result); } catch (e) { $('#gInfo').textContent = 'That file isn’t valid JSON.'; return; }
-      if (['1.0.0', '2.0.0', '2.1.0', '2.2.0'].indexOf(g.schema_version) < 0) { $('#gInfo').textContent = 'This game file is version ' + (g.schema_version || '(none)') + '. The site reads versions 1.0.0, 2.0.0, 2.1.0 and 2.2.0. Send the file to Ryan so the game can be updated for it.'; return; }
-      if (!Array.isArray(g.missions) || g.missions.length !== 90 || !Array.isArray(g.partners) || g.partners.length !== 2) { $('#gInfo').textContent = 'That doesn’t look like a complete 90-day game file.'; return; }
-      var keep = { na: $('#na').value.trim(), nb: $('#nb').value.trim(), ea: $('#ea').value.trim(), eb: $('#eb').value.trim(), label: prefill && prefill.label, program: $('#wk').value };
-      newGame = g; prefill = { na: keep.na || g.partners[0].display_name, nb: keep.nb || g.partners[1].display_name, ea: keep.ea || g.partners[0].email || '', eb: keep.eb || g.partners[1].email || '', label: keep.label, program: keep.program }; render();
-    };
-    rd.readAsText(f);
-  };
+  if ($('#gf')) $('#gf').onchange = function () { readGame(this.files[0], function (m) { $('#gInfo').textContent = m; }); };
+  if ($('#dropFile')) $('#dropFile').onchange = function () { readGame(this.files[0], toast); this.value = ''; };
+  var dz = $('#drop');
+  if (dz) {
+    dz.ondragover = function (e) { e.preventDefault(); dz.classList.add('over'); };
+    dz.ondragleave = function () { dz.classList.remove('over'); };
+    dz.ondrop = function (e) { e.preventDefault(); dz.classList.remove('over'); readGame(e.dataTransfer.files[0], toast); };
+  }
+  if ($('#send') && $('#create')) $('#send').onchange = function () { $('#create').innerHTML = newGame ? (this.checked ? 'Create game &amp; email both' : 'Create the game') : 'Create the game'; };
   if ($('#create')) $('#create').onclick = function () {
     var gm = document.querySelector('[name=gm]:checked').value, err = $('#cErr');
     var show = function (m) { err.textContent = m; err.classList.remove('hidden'); };

@@ -145,6 +145,18 @@ if ($ok && !$broken && !empty($_POST['file'])) {
     $kind  = (string)($_POST['kind'] ?? '');
     $which = $DIRS[$kind] ?? $DIRS['couples'];
     $path  = $which . '/' . basename((string)$_POST['file']);
+    // A couple file comes out as the game builder file: the same answers plus
+    // instructions for the game creator, the weekend, phones and payment.
+    if ($which === $DIRS['couples'] && is_file(__DIR__ . '/game-builder-file.php')) {
+        require_once __DIR__ . '/game-builder-file.php';
+        $store = sf_load();
+        $gb = is_array($store) ? gb_for_file($store, basename((string)$_POST['file']), $DIRS['couples']) : null;
+        if ($gb) {
+            header('Content-Type: text/markdown; charset=UTF-8');
+            header('Content-Disposition: attachment; filename="' . $gb['name'] . '"');
+            echo $gb['text']; exit;
+        }
+    }
     if (is_file($path)) {
         header('Content-Type: text/markdown; charset=UTF-8');
         header('Content-Disposition: attachment; filename="' . basename($path) . '"');
@@ -376,7 +388,7 @@ if ($ok && !$broken) { foreach ($store['subs'] as $s) { if ($s['status'] !== 'ac
 
       <div class="card">
         <h2>By couple</h2>
-        <p class="sub">Both partners in one file, with the Section 7 mutual matches worked out.</p>
+        <p class="sub">One game builder file per couple: both partners' answers, Section 7 matches, weekend, emails, phones and payment, with instructions for the game creator. Drop it straight into the game creator.</p>
         <?php foreach ($g['couples'] as $c):
           $A = $active[$c['a']]; $B = $active[$c['b']];
           $wa = sf_who($A['post']); $wb = sf_who($B['post']); ?>
@@ -390,7 +402,7 @@ if ($ok && !$broken) { foreach ($store['subs'] as $s) { if ($s['status'] !== 'ac
             <form method="POST" class="acts">
               <?php echo pwfield(); ?>
               <input type="hidden" name="kind" value="couples">
-              <button type="submit" name="file" value="<?php echo h($files['couple'][$c['a']] ?? ''); ?>" class="ghost">Download</button>
+              <button type="submit" name="file" value="<?php echo h($files['couple'][$c['a']] ?? ''); ?>" class="ghost">Download game builder file</button>
             </form>
             <form method="POST" class="acts">
               <?php echo pwfield(); ?>
