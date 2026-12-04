@@ -212,7 +212,6 @@ if ($ok && !$broken) { foreach ($store['subs'] as $s) { if ($s['status'] !== 'ac
  .meta.how{color:#6a7560}
  .acts{display:flex;gap:6px;align-items:center;flex-shrink:0;margin:0}
  .row button{min-height:36px;padding:0 14px;font-size:.84rem}
- .movef select{min-height:36px;padding:0 8px;border:1px solid var(--line);border-radius:10px;background:#fff;font:inherit;font-size:.8rem;color:var(--muted)}
  .tag{font-size:.68rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;padding:4px 9px;border-radius:999px;background:var(--sage-soft);color:var(--sage-deep);white-space:nowrap}
  .tag.wait{background:#f6efe0;color:#8a6c3d}
  .subhead{margin:16px 0 8px;font-size:.78rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
@@ -468,11 +467,11 @@ if ($ok && !$broken) { foreach ($store['subs'] as $s) { if ($s['status'] !== 'ac
               <form method="POST" class="acts movef">
                 <?php echo pwfield(); ?>
                 <input type="hidden" name="e" value="<?php echo h($e); ?>">
-                <select name="to" aria-label="Weekend to move <?php echo h(sf_name_of($w)); ?> to">
-                  <?php foreach ($others as $x): ?><option value="<?php echo h($x); ?>"><?php echo h(sf_program_short($x)); ?></option><?php endforeach; ?>
-                </select>
-                <button type="submit" name="act" value="move" class="quiet"
-                  onclick="return confirm('Move <?php echo h(addslashes(sf_name_of($w))); ?> to the weekend you picked? Their answers move with them.')">Move</button>
+                <?php foreach ($others as $x): [$xs] = sf_program_dates($x); $label = 'Move to ' . ($xs ? date('F', $xs) : $x); ?>
+                  <button type="submit" name="to" value="<?php echo h($x); ?>" class="quiet"
+                    onclick="return confirm('<?php echo h(addslashes($label . ': ' . sf_name_of($w))); ?>? Their answers move with them.')"><?php echo h($label); ?></button>
+                <?php endforeach; ?>
+                <input type="hidden" name="act" value="move">
               </form>
             <?php endif; ?>
           </div>
