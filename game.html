@@ -467,13 +467,17 @@ var LS = window.localStorage, SS = window.sessionStorage;
 /* A copy of the game in a subfolder (like /dev2/) keeps its own saved links on the phone. */
 var NS = location.pathname.replace(/[^\/]*$/, '') === '/' ? '' : location.pathname.replace(/[^\/]*$/, '');
 
-/* ---------- mode: player (personal link), test (operator only) or landing ---------- */
-var params = new URLSearchParams(location.search), MODE = 'landing', KEY = null;
+/* ---------- mode: player (personal link), test (operator only), demo (anyone) or landing ---------- */
+var params = new URLSearchParams(location.search), MODE = 'landing', KEY = null, DEMO = false;
 var qk = params.get('k');
 if (qk && /^[a-f0-9]{44}$/.test(qk)) { KEY = qk; MODE = 'player'; sSet(LS, NS + 'oim-mission-key', qk); }
+/* game.html?demo=1 (optional &a=Name&b=Name): the starter game on this phone only, nothing sent anywhere. Test mode with no operator. */
+else if (params.get('demo')) { MODE = 'test'; DEMO = true; }
 else if (params.get('test')) { MODE = sGet(SS, 'oim-operator') ? 'test' : 'landing'; }
 else { var sk = sGet(LS, NS + 'oim-mission-key'); if (sk && /^[a-f0-9]{44}$/.test(sk)) { KEY = sk; MODE = 'player'; try { history.replaceState(null, '', '?k=' + sk); } catch (e) {} } }
 
+/* Test mode keeps its game for this browser tab; the demo keeps it on the phone between visits. */
+var TS = DEMO ? LS : SS, TPRE = DEMO ? NS + 'oim-demo-' : 'oim-test-', TLABEL = DEMO ? 'Demo' : 'Test mode';
 var S = null, G = BUILTIN, ME = 'partner_a', L = null;
 var ui = { view: MODE === 'player' ? 'loading' : MODE === 'test' ? 'hq' : 'landing', sub: null, missionDay: null, gradePick: null, agreed: false, err: null, editDate: false, ticks: {}, justGraded: null, depth: 0, jDate: null };
 
@@ -563,9 +567,9 @@ function rewardChoices() {
 
 /* ---------- local (this phone only) ---------- */
 function freshL() { return { journal: { partner_a: {}, partner_b: {} }, breaks: [], badges: {}, jarDraws: 0, repairsUsed: 0, aiDone: {}, launched: false, welcome: {}, seen: {}, viewAs: 'partner_a' }; }
-function localKey() { return MODE === 'test' ? 'oim-test-local' : NS + 'oim-mc-local-' + KEY.slice(0, 12) + '-' + ME; }
+function localKey() { return MODE === 'test' ? TPRE + 'local' : NS + 'oim-mc-local-' + KEY.slice(0, 12) + '-' + ME; }
 function fixL() { if (!L.journal) L.journal = {}; SLOTS.forEach(function (s) { L.journal[s] = L.journal[s] || {}; }); L.aiDone = L.aiDone || {}; L.welcome = L.welcome || {}; L.seen = L.seen || {}; L.badges = L.badges || {}; L.breaks = L.breaks || []; }
-function loadL() { L = sJ(MODE === 'test' ? SS : LS, localKey()) || freshL(); fixL(); syncRestart(); }
+function loadL() { L = sJ(MODE === 'test' ? TS : LS, localKey()) || freshL(); fixL(); syncRestart(); }
 /* When the team restarts the game, this phone's badges, jars and seen-markers start fresh too. The private journal stays. */
 function syncRestart() {
   if (!L || !S || !S.restarted || L.restarted === S.restarted) return false;
@@ -573,8 +577,8 @@ function syncRestart() {
   L = freshL(); L.journal = journal; L.viewAs = viewAs || L.viewAs; L.restarted = S.restarted; fixL(); saveL();
   return true;
 }
-function saveL() { sSet(MODE === 'test' ? SS : LS, localKey(), JSON.stringify(L)); }
-function saveTest() { sSet(SS, 'oim-test-state', JSON.stringify(S)); }
+function saveL() { sSet(MODE === 'test' ? TS : LS, localKey(), JSON.stringify(L)); }
+function saveTest() { sSet(TS, TPRE + 'state', JSON.stringify(S)); }
 
 /* ---------- actions ---------- */
 function need(t, m) { if (!t) throw new Error(m); }
@@ -854,11 +858,11 @@ function render() {
   var tb = $('#testbar');
   if (MODE === 'test' && S) {
     tb.classList.remove('hidden');
-    tb.innerHTML = '<div class="wrap"><b>TEST MODE</b><span>Playing as</span>' + SLOTS.map(function (s) { return '<button data-as="' + s + '" aria-pressed="' + (ME === s) + '">' + esc(nm(s)) + '</button>'; }).join('') +
-      (committed() ? '<button id="tSkip">Skip ahead 7 missions</button>' : '') + '<button id="tReset">Reset test</button><a href="admin.html">← Admin</a></div>';
+    tb.innerHTML = '<div class="wrap"><b>' + TLABEL.toUpperCase() + '</b><span>Playing as</span>' + SLOTS.map(function (s) { return '<button data-as="' + s + '" aria-pressed="' + (ME === s) + '">' + esc(nm(s)) + '</button>'; }).join('') +
+      (committed() ? '<button id="tSkip">Skip ahead 7 missions</button>' : '') + '<button id="tReset">' + (DEMO ? 'Start over' : 'Reset test') + '</button>' + (DEMO ? '' : '<a href="admin.html">← Admin</a>') + '</div>';
     $$('[data-as]', tb).forEach(function (b) { b.onclick = function () { ME = b.getAttribute('data-as'); L.viewAs = ME; saveL(); ui.ticks = {}; render(); }; });
     if ($('#tSkip')) $('#tSkip').onclick = function () { var n = 0, gs = ['A', 'B', 'A', 'C', 'B', 'A', 'D']; while (n < 7 && curDay() <= 90) { var dd = curDay(); S.grades[dd] = { grade: gs[n % 7], at: new Date().toISOString(), by: ME }; n++; } S.rev++; saveTest(); toast('Skipped ahead ' + n + ' missions with sample grades.'); changed(); };
-    $('#tReset').onclick = function () { SS.removeItem('oim-test-state'); SS.removeItem('oim-test-local'); location.reload(); };
+    $('#tReset').onclick = function () { if (DEMO && !confirm('Start the demo over from the beginning?')) return; TS.removeItem(TPRE + 'state'); TS.removeItem(TPRE + 'local'); location.reload(); };
   } else tb.classList.add('hidden');
   var V = { landing: vLanding, loading: vLoading, error: vError, setup: vSetup, hq: vHQ, mission: vMission, tonight: vTonight, kit: vKit, dossier: vDossier }[ui.view] || vHQ;
   $('#app').innerHTML = '<section class="view">' + V() + '</section>';
@@ -913,7 +917,7 @@ function vSetup() {
   h += '</div><div class="panel sec"><div class="kicker">Team status</div><div class="cstat">' +
     '<div><i class="' + (myOk ? 'ok' : '') + '">' + (myOk ? '✓' : '1') + '</i><span><b>' + esc(nm(ME)) + ' (you)</b><br><span class="muted" style="font-size:14px">' + (myOk ? 'Committed' : 'Not committed yet') + '</span></span></div>' +
     '<div><i class="' + (theirOk ? 'ok' : '') + '">' + (theirOk ? '✓' : '2') + '</i><span><b>' + esc(nm(other)) + '</b><br><span class="muted" style="font-size:14px">' + (theirOk ? 'Committed' : 'Waiting — they commit on their own phone') + '</span></span></div></div>' +
-    (myOk && !theirOk ? '<p class="help" style="margin-top:12px">This page updates by itself when ' + esc(nm(other)) + ' commits.' + (MODE === 'test' ? ' (Test mode: switch to ' + esc(nm(other)) + ' in the bar above.)' : '') + '</p>' : '') + '</div>';
+    (myOk && !theirOk ? '<p class="help" style="margin-top:12px">This page updates by itself when ' + esc(nm(other)) + ' commits.' + (MODE === 'test' ? ' (' + TLABEL + ': switch to ' + esc(nm(other)) + ' in the bar above.)' : '') + '</p>' : '') + '</div>';
   return h + '</div>';
 }
 function aSetup() {
@@ -955,7 +959,7 @@ function nextButton(fromDay) {
 function vHQ() {
   var d = dayInfo(), p = progress(), r = rank();
   var hour = new Date().getHours(), greet = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening', h = '';
-  h += '<div class="hello"><div><div class="kicker">' + (MODE === 'test' ? 'Test mode · ' : '') + greet + ', Agent ' + esc(nm(ME)) + '</div><div class="codename">' + esc(S.team || (nm('partner_a') + ' & ' + nm('partner_b'))) + '</div></div><span class="chip">' + esc(actOf(d.day).join(' · ')) + '</span></div>';
+  h += '<div class="hello"><div><div class="kicker">' + (MODE === 'test' ? TLABEL + ' · ' : '') + greet + ', Agent ' + esc(nm(ME)) + '</div><div class="codename">' + esc(S.team || (nm('partner_a') + ' & ' + nm('partner_b'))) + '</div></div><span class="chip">' + esc(actOf(d.day).join(' · ')) + '</span></div>';
   if (!d.started) h += '<div class="paper today" style="margin-top:18px"><span class="stamp">TOP SECRET</span><div class="kicker">Both agents committed</div><h2>Mission 1 unlocks ' + esc(longDate(S.startDate)) + '.</h2><p class="muted">Your first briefing will be waiting here. Until then, explore the Toolkit and the Guide in the Dossier.</p></div>';
   else if (d.finished) h += '<div class="sec">' + nextButton(90) + '</div>';
   else {
@@ -971,7 +975,7 @@ function vHQ() {
   var nb = BADGES.filter(function (b) { return !L.badges[b[0]]; })[0];
   h += '<div class="sec"><div class="sec-h"><h3>Rank · ' + esc(r.name) + '</h3><button class="linkbtn" data-go="dossier" data-sub="badges">' + Object.keys(L.badges).length + ' of ' + BADGES.length + ' badges</button></div>' +
     (nb ? '<div class="panel row" style="flex-wrap:nowrap"><span class="badge-ico">' + nb[1] + '</span><div><b>Next badge: ' + esc(nb[2]) + '</b><div class="muted" style="font-size:14px">' + esc(nb[3]) + (r.next ? ' · ' + (r.next[0] - p.recorded) + ' more mission' + (r.next[0] - p.recorded === 1 ? '' : 's') + ' to ' + r.next[1] : '') + '</div></div></div>' : '<div class="panel">Every badge earned. Legendary.</div>') + '</div>';
-  h += '<p class="footer-note">' + (MODE === 'test' ? 'Test mode — nothing here reaches any couple.' : 'Signed in on this phone as ' + esc(nm(ME)) + '. Your journal stays on this phone only.') + ' <a href="links.html">All links</a></p>';
+  h += '<p class="footer-note">' + (MODE === 'test' ? (DEMO ? 'Demo — everything stays on this phone; nothing is sent anywhere.' : 'Test mode — nothing here reaches any couple.') : 'Signed in on this phone as ' + esc(nm(ME)) + '. Your journal stays on this phone only.') + ' <a href="links.html">All links</a></p>';
   return h;
 }
 function aHQ() { if ($('#nameVillain')) $('#nameVillain').onclick = function () { tool('villain'); }; }
@@ -1332,7 +1336,8 @@ function dSettings() {
   if (MODE === 'player') {
     h += '<div class="panel sec"><div class="kicker">Your personal link</div><p class="muted" style="margin:6px 0 12px">This link opens the game as <b>' + esc(nm(ME)) + '</b>. Don’t share it — ' + esc(nm(OTHER())) + ' has their own. Bookmark it or add it to your home screen.</p><button class="btn btn-ghost btn-sm" id="copyLink">Copy my link</button></div>';
     h += '<div class="panel sec"><div class="kicker">This phone</div><p class="muted" style="margin:6px 0 12px">Forgetting the link signs this phone out. Your game is safe on the server; your private journal stays on this phone.</p><button class="btn btn-ghost btn-sm" id="forget" style="border-color:var(--red);color:#e7a493">Forget my link on this phone</button></div>';
-  } else h += '<div class="panel sec"><div class="kicker">Test mode</div><p class="muted" style="margin:6px 0 12px">Use the bar at the top to switch players, skip ahead or reset. Nothing here reaches any couple.</p><a class="btn btn-ghost btn-sm" href="admin.html">Back to admin</a></div>';
+  } else if (DEMO) h += '<div class="panel sec"><div class="kicker">Demo</div><p class="muted" style="margin:6px 0 12px">Use the bar at the top to play as either partner, skip ahead or start over. Everything stays on this phone; nothing is sent anywhere.</p></div>';
+  else h += '<div class="panel sec"><div class="kicker">Test mode</div><p class="muted" style="margin:6px 0 12px">Use the bar at the top to switch players, skip ahead or reset. Nothing here reaches any couple.</p><a class="btn btn-ghost btn-sm" href="admin.html">Back to admin</a></div>';
   return h;
 }
 function aDossier() {
@@ -1384,13 +1389,14 @@ function boot() {
   if (NS) { var dv = document.createElement('div'); dv.textContent = 'TEST COPY · ' + NS.replace(/\//g, ' ').trim().toUpperCase(); dv.style.cssText = 'position:fixed;left:10px;bottom:calc(78px + env(safe-area-inset-bottom));z-index:80;background:#b4553f;color:#fff;font:700 11px/1 system-ui,sans-serif;letter-spacing:.12em;padding:6px 10px;border-radius:999px;pointer-events:none;opacity:.92'; document.body.appendChild(dv); }
   if (MODE === 'landing') { render(); return; }
   if (MODE === 'test') {
-    G = sJ(SS, 'oim-test-game') || BUILTIN;
-    var names = sJ(SS, 'oim-test-names') || { partner_a: 'Alex', partner_b: 'Jordan' };
-    var st = sJ(SS, 'oim-test-settings') || { basis: 'A+B', target: 60, budget: 'free' };
+    var dn = function (k, d) { var v = (params.get(k) || '').replace(/[<>&"]/g, '').trim().slice(0, 30); return v || d; };
+    G = DEMO ? BUILTIN : sJ(SS, 'oim-test-game') || BUILTIN;
+    var names = DEMO ? { partner_a: dn('a', 'Alex'), partner_b: dn('b', 'Jordan') } : sJ(SS, 'oim-test-names') || { partner_a: 'Alex', partner_b: 'Jordan' };
+    var st = DEMO ? { basis: 'A+B', target: 60, budget: 'free' } : sJ(SS, 'oim-test-settings') || { basis: 'A+B', target: 60, budget: 'free' };
     var sig = (G.game_id || 'builtin') + '|' + names.partner_a + '|' + names.partner_b;
-    var saved = sJ(SS, 'oim-test-state');
-    if (saved && saved.sig === sig) setState(saved); else { setState(blankS(names, st)); S.sig = sig; saveTest(); SS.removeItem('oim-test-local'); }
-    L = sJ(SS, 'oim-test-local') || freshL(); fixL(); adaptToGame();
+    var saved = sJ(TS, TPRE + 'state');
+    if (saved && saved.sig === sig) setState(saved); else { setState(blankS(names, st)); S.sig = sig; saveTest(); TS.removeItem(TPRE + 'local'); }
+    L = sJ(TS, TPRE + 'local') || freshL(); fixL(); adaptToGame();
     ME = L.viewAs || 'partner_a';
     ui.view = committed() ? 'hq' : 'setup'; render(); return;
   }
