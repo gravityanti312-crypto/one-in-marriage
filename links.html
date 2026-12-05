@@ -47,6 +47,9 @@ a{color:inherit}
 .lnk.feature small{color:#c9c3b2}
 .lnk.feature .arrow{color:var(--gold-2)}
 .pill{display:inline-block;font-size:11px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;background:var(--gold);color:var(--night);border-radius:999px;padding:2px 8px;margin-left:6px;vertical-align:2px}
+.pill.demo{background:var(--tan-soft);color:var(--num);border:1px solid #dccfb3}
+.lnk.demo-lnk{border-style:dashed;border-color:#d8ccb0}
+.note{display:block;margin-top:6px;font-size:13px;font-weight:700;color:var(--num)}
 .share{margin-top:30px;background:var(--paper);border:1px solid var(--line);border-radius:24px;padding:20px;text-align:center}
 .share h2{font-family:'Lora',Georgia,serif;font-weight:600;font-size:21px;margin:0}
 .share p{color:var(--body);margin:6px 0 16px;font-size:15px}
@@ -107,6 +110,11 @@ a{color:inherit}
     <a class="lnk feature" href="game.html">
       <span class="step">3</span>
       <span class="txt"><b>Mission Control <span class="pill">Play</span></b><small>The 90-day game you play together. Jacques sends each of you a personal link &mdash; once you&rsquo;ve opened it, this button takes you straight back in.</small></span>
+      <span class="arrow" aria-hidden="true">&rarr;</span>
+    </a>
+    <a class="lnk demo-lnk" href="game.html?demo=1">
+      <span class="ico" aria-hidden="true">&#127918;</span>
+      <span class="txt"><b>Try the game <span class="pill demo">Demo</span></b><small>See how Mission Control works before you start.</small><span class="note">This is only a demo &mdash; a practice game with sample names, not your real game. Nothing you do here counts or is sent to anyone.</span></span>
       <span class="arrow" aria-hidden="true">&rarr;</span>
     </a>
   </nav>
