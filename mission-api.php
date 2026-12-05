@@ -116,7 +116,7 @@ function public_state($c) {
         'grades' => obj($c['grades']), 'accepted' => obj($c['accepted']), 'offDuty' => array_values($c['offDuty']),
         'claims' => obj($c['claims']), 'redeemed' => obj($c['redeemed']), 'souvenirs' => obj($c['souvenirs']),
         'agreement' => obj($c['agreement']), 'pauses' => $c['pauses'], 'nicks' => obj($c['nicks'] ?? []), 'team' => $c['team'], 'villain' => $c['villain'],
-        'rev' => $c['rev'], 'today' => day_info($c)['today']];
+        'rev' => $c['rev'], 'restarted' => $c['restarted'] ?? null, 'today' => day_info($c)['today']];
 }
 function clip($s, $n) { $s = trim((string)$s); return function_exists('mb_substr') ? mb_substr($s, 0, $n) : substr($s, 0, $n); }
 
@@ -268,7 +268,7 @@ function summary($c) {
         'emails' => obj($c['emails'] ?? []), 'invites' => obj($c['invites'] ?? []),
         // Ready to send: a game made from a dropped file waits here until the team sends it.
         'hold' => !empty($c['hold']) ? $c['hold'] : null, 'sentAt' => $c['sentAt'] ?? null,
-        'notes' => array_values($c['notes'] ?? []), 'plans' => array_values($c['plans'] ?? [])];
+        'notes' => array_values($c['notes'] ?? []), 'plans' => array_values($c['plans'] ?? []), 'restarted' => $c['restarted'] ?? null];
 }
 /** The game's reward budget plans, for choosing one in admin: [{id, cap}] (cap in dollars). */
 function plan_list($g) {
@@ -651,6 +651,21 @@ if (strpos($action, 'admin_') === 0) {
             rename(couple_path($id), md_dir('removed') . "/$id-$stamp.json");
             if (is_file(game_path($id))) rename(game_path($id), md_dir('removed') . "/$id-$stamp-game.json");
             out(['ok' => true]);
+        case 'admin_restart':
+            // Back to Mission 1 with the same links: progress is cleared, names, emails, game and settings stay.
+            $id = (string)($in['id'] ?? '');
+            $old = read_couple($id);
+            if (!$old) fail('That couple was not found.', 404);
+            create_file(md_dir('restarted') . "/$id-" . gmdate('Ymd-His') . '.json', $old);
+            $g = $old['gameRef'] === 'builtin' ? null : json_decode((string)@file_get_contents(game_path($id)), true);
+            $g = is_array($g) ? $g : null;
+            $c = with_couple($id, function (&$c) use ($g) {
+                foreach (blank_state() as $k => $v) if ($k !== 'rev') $c[$k] = $v;
+                $c['team'] = $g ? clip($g['team']['name'] ?? '', 60) : '';
+                if (empty($c['plans'])) $c['plans'] = plan_list($g);
+                $c['restarted'] = gmdate('c');
+            });
+            out(['ok' => true, 'couple' => summary($c)]);
         case 'admin_game':
             $c = read_couple((string)($in['id'] ?? ''));
             if (!$c) fail('That couple was not found.', 404);

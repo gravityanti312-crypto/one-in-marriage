@@ -565,7 +565,14 @@ function rewardChoices() {
 function freshL() { return { journal: { partner_a: {}, partner_b: {} }, breaks: [], badges: {}, jarDraws: 0, repairsUsed: 0, aiDone: {}, launched: false, welcome: {}, seen: {}, viewAs: 'partner_a' }; }
 function localKey() { return MODE === 'test' ? 'oim-test-local' : NS + 'oim-mc-local-' + KEY.slice(0, 12) + '-' + ME; }
 function fixL() { if (!L.journal) L.journal = {}; SLOTS.forEach(function (s) { L.journal[s] = L.journal[s] || {}; }); L.aiDone = L.aiDone || {}; L.welcome = L.welcome || {}; L.seen = L.seen || {}; L.badges = L.badges || {}; L.breaks = L.breaks || []; }
-function loadL() { L = sJ(MODE === 'test' ? SS : LS, localKey()) || freshL(); fixL(); }
+function loadL() { L = sJ(MODE === 'test' ? SS : LS, localKey()) || freshL(); fixL(); syncRestart(); }
+/* When the team restarts the game, this phone's badges, jars and seen-markers start fresh too. The private journal stays. */
+function syncRestart() {
+  if (!L || !S || !S.restarted || L.restarted === S.restarted) return false;
+  var journal = L.journal, viewAs = L.viewAs;
+  L = freshL(); L.journal = journal; L.viewAs = viewAs || L.viewAs; L.restarted = S.restarted; fixL(); saveL();
+  return true;
+}
 function saveL() { sSet(MODE === 'test' ? SS : LS, localKey(), JSON.stringify(L)); }
 function saveTest() { sSet(SS, 'oim-test-state', JSON.stringify(S)); }
 
@@ -1362,7 +1369,9 @@ function refresh() {
   if (MODE !== 'player' || document.hidden || busy || !S) return;
   post({ action: 'load', k: KEY, have: S.gameHash || '' }).then(function (r) {
     if (!r.ok || !r.state || r.state.rev === S.rev || busy) return;
-    var old = S; setState(r.state); notifyPartner(old);
+    var old = S; setState(r.state);
+    if (syncRestart()) { closeModal(); ui.view = committed() ? 'hq' : 'setup'; render(); toast('Your game was restarted. You’re back at Mission 1.'); return; }
+    notifyPartner(old);
     var a = document.activeElement, typing = a && /INPUT|TEXTAREA|SELECT/.test(a.tagName) && a.type !== 'checkbox';
     if ($('#modalRoot').innerHTML || typing) { ui.dirty = true; return; }
     changed();
