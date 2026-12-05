@@ -29,11 +29,13 @@ require __DIR__ . '/survey-files.php';
 if (is_file(__DIR__ . '/weekends.php')) { require_once __DIR__ . '/weekends.php'; }
 $WEEKENDS = function_exists('oim_weekends') ? oim_weekends() : [];
 
-$pw = $_POST['pw'] ?? '';
-$ok = ($pw !== '' && hash_equals($PASSWORD, $pw));
+// Logged in once per visit; each button is carried out once and the page then
+// reloads itself, so a refresh never repeats it (team-session.php).
+require __DIR__ . '/team-session.php';
+[$ok, $wrongPw, $freshPw] = team_auth($PASSWORD);
 
 function h($s) { return htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8'); }
-function pwfield() { global $pw; return '<input type="hidden" name="pw" value="' . h($pw) . '">'; }
+function pwfield() { return team_tokenfield(); }
 function taken_text($s) { return 'Taken ' . date('j M Y, g:ia', sf_ts($s['at'])) . ' · ' . sf_program_short($s['program']); }
 
 /* ---------------------------------------------------------------------
@@ -41,6 +43,9 @@ function taken_text($s) { return 'Taken ' . date('j M Y, g:ia', sf_ts($s['at']))
    --------------------------------------------------------------------- */
 $notice = ''; $noticeBad = false; $broken = false; $upgradeNote = null;
 $store = null; $match = []; $unfiled = []; $files = ['person' => [], 'couple' => []];
+// What the last button said, shown once after the page reloaded itself.
+$flash = $ok ? team_flash() : [];
+$notice = (string)($flash['notice'] ?? ''); $noticeBad = !empty($flash['bad']); $upgradeNote = $flash['upgrade'] ?? null;
 
 if ($ok) {
     $lock  = sf_lock();
@@ -48,7 +53,8 @@ if ($ok) {
     if (!is_array($store)) {
         $broken = true;
     } else {
-        $act    = (string)($_POST['act'] ?? '');
+        $act    = team_may_act($freshPw) ? (string)($_POST['act'] ?? '') : '';
+        if ($act === '' && !empty($_POST['act'])) { $notice = 'That page had been open too long, so nothing was done. Please try that button again.'; $noticeBad = true; }
         $active = sf_active($store);
         $nameOf = function ($e) use ($store) {
             foreach ($store['subs'] as $s) { if ($s['entry'] === $e) { $n = sf_name_of(sf_who($s['post'])); if ($n !== '') { return $n; } } }
@@ -126,6 +132,12 @@ if ($ok) {
         }
     }
     sf_unlock($lock);
+}
+
+// A button (or the login itself) was handled: reload as a plain page, so a
+// refresh shows the page again instead of repeating the button. Downloads stay.
+if ($ok && team_is_post() && !isset($_POST['download']) && empty($_POST['file']) && !isset($_POST['zip'])) {
+    team_done(['notice' => $notice, 'bad' => $noticeBad, 'upgrade' => $upgradeNote]);
 }
 
 /* ---------------------------------------------------------------------
@@ -262,12 +274,12 @@ if ($ok && !$broken) { foreach ($store['subs'] as $s) { if ($s['status'] !== 'ac
  }
 </style></head><body>
 <div class="wrap">
-  <div class="eyebrow">Team only</div>
+  <div class="eyebrow">Team only<?php if ($ok): ?> &middot; <?php echo team_signout_link(); ?><?php endif; ?></div>
   <h1>Survey responses</h1>
 
 <?php if (!$ok): ?>
   <div class="card">
-    <?php if ($pw !== ''): ?><p class="bad">Wrong password.</p><?php endif; ?>
+    <?php if ($wrongPw): ?><p class="bad">Wrong password.</p><?php endif; ?>
     <form method="POST">
       <div class="pwrow">
         <input type="password" name="pw" id="pw" placeholder="Password" autofocus>

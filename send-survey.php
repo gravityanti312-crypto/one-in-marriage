@@ -29,8 +29,13 @@ $LOG      = dirname(__DIR__) . '/survey-sends.csv';
 $EXTRA    = dirname(__DIR__) . '/survey-people.json';   // manually added people + hidden ones
 $SURVEY   = base_url() . '/questionnaire.html';
 
-$pw = $_POST['pw'] ?? '';
-$ok = ($pw !== '' && hash_equals($PASSWORD, $pw));
+// Logged in once per visit. Each button is carried out once and the page then
+// reloads itself, so a refresh can never send the survey again (team-session.php).
+require __DIR__ . '/team-session.php';
+[$ok, $wrongPw, $freshPw] = team_auth($PASSWORD);
+$mayAct = $ok && team_may_act($freshPw);
+$flash = $ok ? team_flash() : [];
+$addError = (string)($flash['addError'] ?? '');
 
 /** Manually added people and hidden emails. */
 function extra_load($path) {
@@ -119,7 +124,7 @@ function survey_email($first, $survey_url, $weekend = '') {
 
 $extra = extra_load($EXTRA);
 
-if ($ok && isset($_POST['add_person'])) {
+if ($mayAct && isset($_POST['add_person'])) {
     $n = trim((string)($_POST['new_name'] ?? ''));
     $e = trim((string)($_POST['new_email'] ?? ''));
     if (filter_var($e, FILTER_VALIDATE_EMAIL)) {
@@ -131,13 +136,13 @@ if ($ok && isset($_POST['add_person'])) {
         $addError = 'That email address doesn\'t look right.';
     }
 }
-if ($ok && !empty($_POST['hide'])) {
+if ($mayAct && !empty($_POST['hide'])) {
     $h = strtolower(trim((string)$_POST['hide']));
     if (!in_array($h, $extra['hidden'], true)) { $extra['hidden'][] = $h; }
     unset($extra['added'][$h]);
     extra_save($EXTRA, $extra);
 }
-if ($ok && !empty($_POST['unhide'])) {
+if ($mayAct && !empty($_POST['unhide'])) {
     $extra['hidden'] = array_values(array_diff($extra['hidden'], [strtolower(trim((string)$_POST['unhide']))]));
     extra_save($EXTRA, $extra);
 }
@@ -160,7 +165,7 @@ $weekendsHere = [];
 if ($HAS_WEEKENDS) {
     foreach (oim_weekends() as $w) { foreach ($people as $p) { if ($p['weekend'] === $w) { $weekendsHere[] = $w; break; } } }
 }
-$view = (string)($_POST['wk'] ?? '');
+$view = (string)($_POST['wk'] ?? ($_GET['wk'] ?? ''));
 if ($view !== 'all') { $view = $HAS_WEEKENDS ? oim_weekend_find($view) : ''; }
 if ($view === '' && $weekendsHere) {
     $today = strtotime('today');
@@ -169,8 +174,8 @@ if ($view === '' && $weekendsHere) {
 }
 if ($view === '') { $view = 'all'; }
 
-$results = [];
-if ($ok && isset($_POST['send']) && !empty($_POST['to']) && is_array($_POST['to'])) {
+$results = is_array($flash['results'] ?? null) ? $flash['results'] : [];
+if ($mayAct && isset($_POST['send']) && !empty($_POST['to']) && is_array($_POST['to'])) {
     $fh = fopen($LOG, 'a+');
     if ($fh && filesize($LOG) === 0) { fputcsv($fh, ['sent_at', 'email', 'name']); }
     foreach ($_POST['to'] as $entry) {
@@ -184,6 +189,14 @@ if ($ok && isset($_POST['send']) && !empty($_POST['to']) && is_array($_POST['to'
         if ($fh && $sent) { fputcsv($fh, [date('c'), $email, $name]); }
     }
     if ($fh) { fclose($fh); }
+}
+if ($ok && team_is_post() && !$mayAct && (isset($_POST['send']) || isset($_POST['add_person']) || !empty($_POST['hide']) || !empty($_POST['unhide']))) {
+    $addError = 'That page had been open too long, so nothing was done or sent. Please try again.';
+}
+// Whatever was pressed (or the login itself): reload as a plain page, so a
+// refresh shows the list again and can never send the emails a second time.
+if ($ok && team_is_post()) {
+    team_done(['results' => $results, 'addError' => $addError], '?wk=' . rawurlencode($view));
 }
 
 $sentLog = already_sent($LOG);
@@ -237,13 +250,13 @@ function wk_short($w) { return $w === '' ? 'No weekend' : oim_weekend_parts($w)[
  .addrow select{flex:1 1 100%;padding:11px 13px;border:1px solid var(--line);border-radius:12px;font:inherit;background:#fff}
 </style></head><body>
 <div class="wrap">
-  <div class="eyebrow">Team only</div>
+  <div class="eyebrow">Team only<?php if ($ok): ?> &middot; <?php echo team_signout_link(); ?><?php endif; ?></div>
   <h1>Send the survey</h1>
   <p>Emails each person their own private link to the Game Profile Survey.</p>
 
 <?php if (!$ok): ?>
   <div class="card">
-    <?php if ($pw !== ''): ?><p class="bad">Wrong password.</p><?php endif; ?>
+    <?php if ($wrongPw): ?><p class="bad">Wrong password.</p><?php endif; ?>
     <form method="POST">
       <div class="pwrow">
         <input type="password" name="pw" id="pw" placeholder="Password" autofocus>
@@ -275,7 +288,7 @@ function wk_short($w) { return $w === '' ? 'No weekend' : oim_weekend_parts($w)[
 
   <?php if (count($weekendsHere) > 1 || ($weekendsHere && in_array('', array_column($people, 'weekend'), true))): ?>
   <form method="POST" class="wkbar">
-    <input type="hidden" name="pw" value="<?php echo esc($pw); ?>">
+    <?php echo team_tokenfield(); ?>
     <span>Weekend:</span>
     <?php foreach ($weekendsHere as $w): ?>
       <button type="submit" name="wk" value="<?php echo esc($w); ?>" class="<?php echo $view === $w ? 'on' : ''; ?>"><?php echo esc(wk_short($w)); ?></button>
@@ -285,7 +298,7 @@ function wk_short($w) { return $w === '' ? 'No weekend' : oim_weekend_parts($w)[
   <?php endif; ?>
 
   <form method="POST">
-    <input type="hidden" name="pw" value="<?php echo esc($pw); ?>">
+    <?php echo team_tokenfield(); ?>
     <input type="hidden" name="wk" value="<?php echo esc($view); ?>">
     <div class="card">
       <?php if (!$shown): ?>
@@ -319,7 +332,7 @@ function wk_short($w) { return $w === '' ? 'No weekend' : oim_weekend_parts($w)[
   </form>
 
   <form method="POST" id="hideform">
-    <input type="hidden" name="pw" value="<?php echo esc($pw); ?>">
+    <?php echo team_tokenfield(); ?>
     <input type="hidden" name="wk" value="<?php echo esc($view); ?>">
   </form>
 
@@ -327,7 +340,7 @@ function wk_short($w) { return $w === '' ? 'No weekend' : oim_weekend_parts($w)[
     <p style="margin-top:0"><strong>Someone not on the list?</strong> Add anyone who didn&rsquo;t register through the website.</p>
     <?php if (!empty($addError)): ?><p class="bad"><?php echo esc($addError); ?></p><?php endif; ?>
     <form method="POST" class="addrow">
-      <input type="hidden" name="pw" value="<?php echo esc($pw); ?>">
+      <?php echo team_tokenfield(); ?>
       <input type="text" name="new_name" placeholder="First and last name">
       <input type="email" name="new_email" placeholder="their@email.com">
       <?php if ($HAS_WEEKENDS): ?>
