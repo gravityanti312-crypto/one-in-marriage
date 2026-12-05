@@ -450,24 +450,27 @@ function abButton(s) {
 }
 function abHTML() {
   if (!ab) return '';
-  if (!ab.configured) return '<div class="card"><div class="kicker">Auto-build with ChatGPT</div><p class="muted small" style="margin:6px 0 0">Not set up yet. It needs an OpenAI API key in <b>openai-config.php</b> — see the setup steps. Until then, use the builder files and drop the .json files here.</p></div>';
+  if (!ab.configured) return '<div class="card"><div class="kicker">Auto-build with ChatGPT</div><p class="muted small" style="margin:6px 0 0">Not set up yet. It needs <b>builder-config.php</b> on the server and the Game Builder on Brett’s computer — see the setup steps. Until then, use the builder files and drop the .json files here.</p></div>';
+  var pc = ab.engine === 'pc', wk = ab.worker, wkAge = wk ? Date.now() - new Date(wk.at) : Infinity;
   var show = ab.jobs.filter(function (j) { return j.status !== 'done' && j.status !== 'skipped' || Date.now() - new Date(j.updated) < 86400000; });
   var waitingNoJob = surveys.filter(function (s) { return !s.hasGame && s.file && !abJob(s.file); });
-  var late = ab.enabled && (!ab.lastCron || Date.now() - new Date(ab.lastCron) > 15 * 60000);
+  var late = ab.enabled && ab.engine !== 'pc' && (!ab.lastCron || Date.now() - new Date(ab.lastCron) > 15 * 60000);
   var h = '<div class="card"><div class="row" style="justify-content:space-between;align-items:flex-start"><div><div class="kicker">Auto-build with ChatGPT</div><h3 style="margin:4px 0 2px">' + (ab.enabled ? '🟢 On — every couple who finishes the survey gets their game built' : '⚪️ Off') + '</h3>' +
-    '<div class="muted small">' + (ab.enabled ? 'On since ' + esc(when(ab.since)) + ' · ' : '') + 'This month about $' + (+ab.spent).toFixed(2) + ' of the $' + (+ab.cap) + ' limit · last check ' + esc(ago(ab.lastTick)) + '</div></div>' +
+    '<div class="muted small">' + (ab.enabled ? 'On since ' + esc(when(ab.since)) + ' · ' : '') + (pc ? 'Built on Brett’s computer with his ChatGPT plan — no extra cost · ' + (wk ? 'his computer last checked in ' + esc(ago(wk.at)) : 'his computer hasn’t checked in yet') :
+      'This month about $' + (+ab.spent).toFixed(2) + ' of the $' + (+ab.cap) + ' limit · last check ' + esc(ago(ab.lastTick))) + '</div></div>' +
     '<div class="row"><button class="btn sm" id="abTick"' + (abBusy ? ' disabled' : '') + '>' + (abBusy ? 'Checking…' : 'Check now') + '</button><button class="btn sm ' + (ab.enabled ? '' : 'primary') + '" id="abToggle">' + (ab.enabled ? 'Turn off' : 'Turn on') + '</button></div></div>';
-  if (ab.zips < 2) h += '<p class="err">Brett’s two skill zips aren’t on the server yet (mission-data → autobuild → skills).</p>';
-  if (late) h += '<p class="small" style="color:var(--red);margin:8px 0 0"><b>The 5-minute timer isn’t running</b> (last ' + esc(ago(ab.lastCron)) + '). Builds only move while this page is open. Add the cron job in cPanel — see the setup steps.</p>';
+  if (!pc && ab.zips < 2) h += '<p class="err">Brett’s two skill zips aren’t on the server yet (mission-data → autobuild → skills).</p>';
+  if (pc && wkAge > 20 * 60000) h += '<p class="small" style="color:var(--red);margin:8px 0 0"><b>Brett’s computer ' + (wk ? 'hasn’t checked in since ' + esc(when(wk.at)) : 'hasn’t checked in yet') + '.</b> It may be off or asleep. Games wait in line and start when it’s back on.</p>';
+  if (!pc && late) h += '<p class="small" style="color:var(--red);margin:8px 0 0"><b>The 5-minute timer isn’t running</b> (last ' + esc(ago(ab.lastCron)) + '). Builds only move while this page is open. Add the cron job in cPanel — see the setup steps.</p>';
   if (show.length) h += show.map(function (j) {
     var live = j.status === 'building' || j.status === 'queued' || j.status === 'retry';
     return '<div class="srow"><div><b>' + esc(j.names) + '</b> <span class="pill' + (j.status === 'done' ? ' ok' : j.status === 'failed' ? ' bad' : '') + '">' + esc(AB_WORDS[j.status] || j.status) + '</span>' +
-      '<div class="muted small">' + esc(wkDate(j.program)) + (j.started ? ' · started ' + esc(when(j.started)) : '') + (j.status === 'building' ? ' · round ' + j.round + (j.try > 1 ? ', try ' + j.try : '') : '') + (j.cost ? ' · about $' + (+j.cost).toFixed(2) : '') + '</div>' +
+      '<div class="muted small">' + esc(wkDate(j.program)) + (j.started ? ' · started ' + esc(when(j.started)) : '') + (j.status === 'building' ? ' · round ' + j.round + (j.try > 1 ? ', try ' + j.try : '') : '') + (j.cost ? ' · about $' + (+j.cost).toFixed(2) : '') + (j.status === 'queued' && ab.engine === 'pc' ? ' · starts when Brett’s computer next checks in' : '') + '</div>' +
       (j.error && j.status !== 'done' ? '<div class="small" style="color:var(--red)">' + esc(j.error) + '</div>' : '') + '</div><div class="row">' +
       (live ? '<button class="btn sm" data-abstop="' + esc(j.file) + '">Stop</button>' : '') +
       ((j.status === 'failed' || j.status === 'stopped') && surveys.some(function (s) { return s.file === j.file && !s.hasGame; }) ? '<button class="btn sm primary" data-abbuild="' + esc(j.file) + '">Try again</button>' : '') + '</div></div>';
   }).join('');
-  else if (ab.enabled) h += '<p class="muted small" style="margin:10px 0 0">Nothing building right now. When both partners of a couple finish the survey, their game starts building here within about 5 minutes and takes roughly an hour.</p>';
+  else if (ab.enabled) h += '<p class="muted small" style="margin:10px 0 0">Nothing building right now. When both partners of a couple finish the survey, their game starts building ' + (ab.engine === 'pc' ? 'on Brett’s computer' : 'here') + ' within about 5 minutes and takes roughly an hour.</p>';
   if (waitingNoJob.length) h += '<details style="margin-top:6px"><summary>' + waitingNoJob.length + ' waiting couple' + (waitingNoJob.length === 1 ? '' : 's') + ' finished before auto-build was on</summary>' + waitingNoJob.map(function (s) { return '<div class="srow"><div><b>' + esc(s.a.first + ' & ' + s.b.first) + '</b><div class="muted small">' + esc(wkDate(s.program)) + (s.taken ? ' · builder file taken ' + esc(when(s.taken)) + ' (Brett may be making it)' : '') + '</div></div>' + abButton(s) + '</div>'; }).join('') + '</details>';
   return h + '</div>';
 }
@@ -496,7 +499,7 @@ function wireAb() {
   if ($('#abTick')) $('#abTick').onclick = function () { abTick(false); };
   if ($('#abToggle')) $('#abToggle').onclick = function () {
     var on = !ab.enabled;
-    if (on && !confirm('Turn on auto-build? From now on, each couple who finishes the survey gets their game built by ChatGPT (about an hour, paid from the OpenAI account) and it waits in Ready to send. Nobody is emailed until you press Send.')) return;
+    if (on && !confirm('Turn on auto-build? From now on, each couple who finishes the survey gets their game built by ChatGPT (about an hour, ' + (ab.engine === 'pc' ? 'on Brett’s computer' : 'paid from the OpenAI account') + ') and it waits in Ready to send. Nobody is emailed until you press Send.')) return;
     api({ action: 'admin_autobuild', do: on ? 'on' : 'off' }).then(function (r) { if (!r.ok) return toast(r.error); abSet(r); abPaint(); toast(on ? 'Auto-build is on.' : 'Auto-build is off. Builds already running will finish.'); });
   };
   $$('[data-abbuild]').forEach(function (b) { b.onclick = function () {
@@ -506,7 +509,7 @@ function wireAb() {
     api({ action: 'admin_autobuild', do: 'build', file: f }).then(function (r) { if (!r.ok) { b.disabled = false; return toast(r.error); } abSet(r); toast('Queued — it starts within a few minutes.'); render(); abTick(true); });
   }; });
   $$('[data-abstop]').forEach(function (b) { b.onclick = function () {
-    if (!confirm('Stop this build? What it has spent so far stays spent.')) return;
+    if (!confirm('Stop this build? You can start it again later.')) return;
     api({ action: 'admin_autobuild', do: 'stop', file: b.getAttribute('data-abstop') }).then(function (r) { if (!r.ok) return toast(r.error); abSet(r); abPaint(); toast('Stopped.'); });
   }; });
 }

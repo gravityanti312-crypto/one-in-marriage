@@ -39,8 +39,15 @@ function ab_config() {
     static $c = null;
     if ($c !== null) return $c;
     $OPENAI_API_KEY = ''; $OPENAI_MODEL = ''; $AUTOBUILD_MONTHLY_CAP = null; $AUTOBUILD_TOKEN = ''; $OPENAI_BASE = ''; $OPENAI_EFFORT = '';
-    foreach ([__DIR__, dirname(__DIR__)] as $d) if (is_file($d . '/openai-config.php')) { include $d . '/openai-config.php'; break; }
+    $BUILDER_TOKEN = ''; $AUTOBUILD_ENGINE = '';
+    foreach (['builder-config.php', 'openai-config.php'] as $f) foreach ([__DIR__, dirname(__DIR__)] as $d) if (is_file($d . '/' . $f)) { include $d . '/' . $f; break; }
+    $key = trim((string)$OPENAI_API_KEY); $bt = trim((string)$BUILDER_TOKEN);
+    $engine = trim((string)$AUTOBUILD_ENGINE);
+    if (!in_array($engine, ['pc', 'api'], true)) $engine = $bt !== '' ? 'pc' : ($key !== '' ? 'api' : '');
     $c = [
+        // 'pc': Brett's computer builds the games with Codex on his ChatGPT plan (builder-config.php).
+        // 'api': the server builds them with the OpenAI API, billed per game (openai-config.php).
+        'engine' => $engine, 'builderToken' => $bt,
         'key' => trim((string)$OPENAI_API_KEY),
         'model' => trim((string)$OPENAI_MODEL) ?: 'gpt-6.2-astra',
         'effort' => trim((string)$OPENAI_EFFORT) ?: 'high',
@@ -247,7 +254,7 @@ function ab_start_try($file) {
 }
 function ab_fail_try($file, $why) {
     $c = ab_read()['jobs'][$file]['container'] ?? null;
-    if ($c) { try { ab_http('DELETE', '/v1/containers/' . rawurlencode($c)); } catch (Throwable $e) {} } // a new try starts in a fresh sandbox
+    if ($c && ab_config()['engine'] === 'api') { try { ab_http('DELETE', '/v1/containers/' . rawurlencode($c)); } catch (Throwable $e) {} } // a new try starts in a fresh sandbox
     ab_job_update($file, function (&$j, &$s) use ($why) {
         $j['error'] = clip($why, 600);
         $j['status'] = $j['try'] < AB_TRIES && $j['by'] !== 'stopped' ? 'retry' : 'failed';
@@ -292,24 +299,43 @@ function ab_check_job($file) {
     try {
         $raw = ab_file($job['container'], $gameId);
         $notes = $notesId ? ab_file($job['container'], $notesId) : '';
-        @file_put_contents(ab_dir('out') . '/' . gmdate('Ymd-His') . '-' . preg_replace('/[^A-Za-z0-9_.-]/', '', $gameName), $raw);
+    } catch (OimFail $e) { return ab_fail_try($file, 'The finished game couldn\'t be downloaded: ' . $e->getMessage()); }
+    if (!ab_make_game($job, $raw, $notes, $status, $gameName, 'ChatGPT auto-build', 'about $' . number_format($job['cost'], 2))) return;
+    try { ab_http('DELETE', '/v1/containers/' . rawurlencode($job['container'])); } catch (Exception $e) {}
+}
+/** A finished game: checked like a dropped file, made into a game on hold in Ready to send. False (and the try failed) if it doesn't pass. */
+function ab_make_game($job, $raw, $notes, $status, $gameName, $who, $how) {
+    $file = $job['file'];
+    try {
+        @file_put_contents(ab_dir('out') . '/' . gmdate('Ymd-His') . '-' . preg_replace('/[^A-Za-z0-9_.-]/', '', $gameName ?: 'game.json'), $raw);
         $g = ab_check_game($raw, $job);
         $em = array_map(function ($p) { return clean_email($p['email'] ?? ''); }, $g['partners']);
         $aFirst = $em[0] === $job['emails'][0];
-        list($c) = create_game(['hold' => true, 'who' => 'ChatGPT auto-build', 'program' => $job['program'],
+        list($c) = create_game(['hold' => true, 'who' => $who, 'program' => $job['program'],
             'names' => ['partner_a' => $aFirst ? $job['first']['a'] : $job['first']['b'], 'partner_b' => $aFirst ? $job['first']['b'] : $job['first']['a']],
             'emails' => ['partner_a' => $em[0], 'partner_b' => $em[1]], 'game' => $g, 'send' => false, 'basis' => 'A+B', 'target' => 60, 'budget' => 'free']);
         if ($notes !== '') @file_put_contents(ab_dir('notes') . '/' . $c['id'] . '.md', $notes);
-        with_couple($c['id'], function (&$cc) use ($job, $notes, $status) {
-            $cc['autobuilt'] = ['at' => gmdate('c'), 'file' => $job['file'], 'notes' => $notes !== ''];
-            $cc['notes'][] = ['who' => 'ChatGPT auto-build', 'at' => gmdate('c'), 'text' => 'Built automatically from their survey (' . ($job['try'] > 1 ? 'try ' . $job['try'] . ', ' : '') . $job['round'] . ' round' . ($job['round'] == 1 ? '' : 's') . ', about $' . number_format($job['cost'], 2) . '). '
+        with_couple($c['id'], function (&$cc) use ($job, $notes, $status, $who, $how) {
+            $cc['autobuilt'] = ['at' => gmdate('c'), 'file' => $job['file'], 'notes' => $notes !== '', 'by' => $who];
+            $cc['notes'][] = ['who' => $who, 'at' => gmdate('c'), 'text' => 'Built automatically from their survey (' . ($job['try'] > 1 ? 'try ' . $job['try'] . ', ' : '') . $how . '). '
                 . ($notes !== '' ? 'Read the facilitator notes before sending. ' : '') . 'Checks: ' . clip(trim(substr($status, 4)), 500)];
         });
     } catch (OimFail $e) {
-        return ab_fail_try($file, 'The finished game didn\'t pass the site\'s checks: ' . $e->getMessage());
+        ab_fail_try($file, 'The finished game didn\'t pass the site\'s checks: ' . $e->getMessage());
+        return false;
     }
-    try { ab_http('DELETE', '/v1/containers/' . rawurlencode($job['container'])); } catch (Exception $e) {}
     ab_job_update($file, function (&$j, &$s) use ($c) { $j['status'] = 'done'; $j['coupleId'] = $c['id']; $j['error'] = ''; ab_log($s, 'Done: ' . $j['names'] . ' is in Ready to send.'); });
+    return true;
+}
+/** Couples who finished the survey after auto-build was turned on get a build queued. */
+function ab_queue_new() {
+    $st = ab_read();
+    if (!$st['enabled'] || !$st['since']) return;
+    foreach (ab_waiting() as $file => $s) {
+        $finished = max(strtotime($s['a']['at']) ?: 0, strtotime($s['b']['at']) ?: 0);
+        if (!isset($st['jobs'][$file]) && $finished >= strtotime($st['since']))
+            ab_with(function (&$x) use ($file, $s) { if (!isset($x['jobs'][$file])) { $x['jobs'][$file] = ab_new_job($s, 'auto'); ab_log($x, 'Queued ' . $x['jobs'][$file]['names'] . ' (survey finished)'); } });
+    }
 }
 /**
  * One run: check builds in progress, start new ones. Safe to call often; only
@@ -324,19 +350,15 @@ function ab_tick($why = 'cron') {
         load_weekends();
         ab_with(function (&$s) use ($why) { $s['lastTick'] = gmdate('c'); if ($why !== 'admin') $s['lastCron'] = gmdate('c'); });
         $cfg = ab_config();
+        if ($cfg['engine'] === 'pc') { ab_queue_new(); ab_pc_tidy(); return ['ok' => true, 'engine' => 'pc']; }
         if ($cfg['key'] === '') return ['ok' => true, 'off' => 'no key'];
         $st = ab_read();
         foreach ($st['jobs'] as $file => $j) if ($j['status'] === 'building') {
             try { ab_check_job($file); $done[] = $file; } catch (Throwable $e) { ab_with(function (&$s) use ($file, $e) { ab_log($s, 'Check of ' . $file . ' hit a snag (will try again): ' . $e->getMessage()); }); }
         }
         // New work: couples waiting (auto when on), team "Build now" requests, retries.
-        $st = ab_read();
+        ab_queue_new();
         $waiting = ab_waiting();
-        if ($st['enabled']) foreach ($waiting as $file => $s) {
-            $finished = max(strtotime($s['a']['at']) ?: 0, strtotime($s['b']['at']) ?: 0);
-            if (!isset($st['jobs'][$file]) && $st['since'] && $finished >= strtotime($st['since']))
-                ab_with(function (&$x) use ($file, $s) { if (!isset($x['jobs'][$file])) { $x['jobs'][$file] = ab_new_job($s, 'auto'); ab_log($x, 'Queued ' . $x['jobs'][$file]['names'] . ' (survey finished)'); } });
-        }
         $st = ab_read();
         $running = count(array_filter($st['jobs'], function ($j) { return $j['status'] === 'building'; }));
         $today = count(array_filter($st['starts'], function ($t) { return substr($t, 0, 10) === gmdate('Y-m-d'); }));
@@ -352,6 +374,83 @@ function ab_tick($why = 'cron') {
     } finally { $GLOBALS['oim_throw'] = false; flock($lock, LOCK_UN); fclose($lock); }
 }
 
+
+/* ---------- Brett's computer (engine 'pc') ----------
+   The builder program on Brett's computer (oim_builder.py) checks in every few
+   minutes with $BUILDER_TOKEN. It takes one waiting couple at a time, builds
+   their game with Codex on his ChatGPT plan, and sends the finished .json back
+   here, where it is checked and put in Ready to send like any other. */
+const AB_PC_QUIET_MIN = 20;   // a build with no check-in for this long goes back in line (laptop asleep or off)
+/** Builds whose computer went quiet go back in line (no try is used up: the computer just slept). */
+function ab_pc_tidy() {
+    ab_with(function (&$s) {
+        foreach ($s['jobs'] as $f => &$j) {
+            if ($j['status'] !== 'building' || ($j['engine'] ?? '') !== 'pc') continue;
+            $beat = strtotime($j['beat'] ?? $j['started'] ?? '') ?: 0;
+            if (time() - $beat > AB_PC_QUIET_MIN * 60) { $j['status'] = 'queued'; $j['try'] = max(0, $j['try'] - 1); $j['error'] = 'Brett’s computer went quiet (asleep or off), so this went back in line. It carries on where it stopped.'; $j['updated'] = gmdate('c'); ab_log($s, 'Back in line: ' . $j['names']); }
+        }
+        unset($j);
+    });
+}
+/** What Brett's computer needs for one build: the builder file (without the team-only section) and the file name to make. */
+function ab_pc_payload($f, $j, $b = null) {
+    $b = $b ?: ab_builder_text($f);
+    preg_match('/\*\*`([^`]+\.json)`\*\*/', $b['text'], $m);
+    return ['file' => $f, 'names' => $j['names'], 'try' => $j['try'], 'builderName' => $b['name'], 'builderText' => $b['text'], 'gameName' => $m[1] ?? ''];
+}
+/** One request from Brett's computer. */
+function ab_worker($in) {
+    $cfg = ab_config();
+    if ($cfg['engine'] !== 'pc' || $cfg['builderToken'] === '' || !hash_equals($cfg['builderToken'], (string)($in['token'] ?? ''))) throw new OimFail('Not allowed.', 403);
+    load_weekends();
+    $do = (string)($in['do'] ?? ''); $file = (string)($in['file'] ?? '');
+    $machine = clip($in['machine'] ?? '', 60); $ver = clip($in['version'] ?? '', 20);
+    ab_with(function (&$s) use ($machine, $ver, $do) { $s['worker'] = ['at' => gmdate('c'), 'machine' => $machine, 'version' => $ver, 'did' => $do]; $s['lastTick'] = gmdate('c'); });
+    if ($do === 'hello') { // setup check: the connection and token work
+        $st = ab_read();
+        return ['ok' => true, 'enabled' => (bool)$st['enabled'], 'waiting' => count(ab_waiting()), 'queued' => count(array_filter($st['jobs'], function ($j) { return in_array($j['status'], ['queued', 'retry'], true); }))];
+    }
+    if ($do === 'next') {
+        ab_queue_new(); ab_pc_tidy();
+        $waiting = ab_waiting(); $st = ab_read();
+        foreach ($st['jobs'] as $f => $j) if ($j['status'] === 'building' && ($j['engine'] ?? '') === 'pc') {
+            // One at a time. The same computer asking again (it restarted) gets its build back to carry on.
+            if (($j['machine'] ?? '') !== $machine) return ['ok' => true, 'job' => null, 'busy' => $j['names']];
+            ab_job_update($f, function (&$x) { $x['beat'] = gmdate('c'); });
+            return ['ok' => true, 'job' => ab_pc_payload($f, $j)];
+        }
+        $today = count(array_filter($st['starts'], function ($t) { return substr($t, 0, 10) === gmdate('Y-m-d'); }));
+        foreach ($st['jobs'] as $f => $j) {
+            if (!in_array($j['status'], ['queued', 'retry'], true)) continue;
+            if (!isset($waiting[$f])) { ab_job_update($f, function (&$x) { $x['status'] = 'skipped'; $x['error'] = 'They already have a game (or their survey changed), so no build was needed.'; }); continue; }
+            if ($today >= AB_PER_DAY) return ['ok' => true, 'job' => null, 'wait' => 'daily limit'];
+            $b = ab_builder_text($f);
+            $j = ab_job_update($f, function (&$x, &$s) use ($machine) {
+                $x['status'] = 'building'; $x['engine'] = 'pc'; $x['try']++; $x['round'] = 1; $x['started'] = $x['started'] ?: gmdate('c'); $x['beat'] = gmdate('c'); $x['error'] = ''; $x['machine'] = $machine;
+                $s['starts'][] = gmdate('c'); $s['starts'] = array_slice($s['starts'], -50);
+                ab_log($s, 'Brett’s computer started ' . $x['names'] . ' (try ' . $x['try'] . ')');
+            });
+            return ['ok' => true, 'job' => ab_pc_payload($f, $j, $b)];
+        }
+        return ['ok' => true, 'job' => null];
+    }
+    $j = ab_read()['jobs'][$file] ?? null;
+    if (!$j) throw new OimFail('No build for that couple.', 404);
+    if ($do === 'beat') {
+        if ($j['status'] !== 'building') return ['ok' => true, 'stop' => true]; // the team stopped it, or it was finished elsewhere
+        ab_job_update($file, function (&$x) use ($in) { $x['beat'] = gmdate('c'); $x['round'] = max(1, min(20, (int)($in['round'] ?? $x['round']))); $x['step'] = clip($in['step'] ?? '', 120); });
+        return ['ok' => true, 'stop' => false];
+    }
+    if ($j['status'] !== 'building') return ['ok' => true, 'stop' => true];
+    if ($do === 'fail') { ab_fail_try($file, 'Brett’s computer: ' . clip($in['reason'] ?? 'the build didn’t finish', 500)); return ['ok' => true]; }
+    if ($do === 'done') {
+        $ok = ab_make_game($j, (string)($in['game'] ?? ''), (string)($in['notes'] ?? ''), (string)($in['status'] ?? ''), (string)($in['gameName'] ?? ''), 'Brett’s computer (ChatGPT)', ((int)($in['round'] ?? 1)) . ' round' . ((int)($in['round'] ?? 1) === 1 ? '' : 's') . ' on his ChatGPT plan');
+        $j = ab_read()['jobs'][$file];
+        return ['ok' => true, 'made' => $ok, 'error' => $ok ? '' : $j['error']];
+    }
+    throw new OimFail('Unknown request.');
+}
+
 /* ---------- for the admin page ---------- */
 function ab_status() {
     $s = ab_read(); $cfg = ab_config();
@@ -359,7 +458,7 @@ function ab_status() {
         return array_intersect_key($j, array_flip(['file', 'names', 'program', 'status', 'by', 'try', 'round', 'created', 'started', 'updated', 'error', 'cost', 'coupleId']));
     }, $s['jobs']));
     usort($jobs, function ($a, $b) { return strcmp($b['created'], $a['created']); });
-    return ['ok' => true, 'configured' => $cfg['key'] !== '', 'enabled' => (bool)$s['enabled'], 'since' => $s['since'], 'model' => $cfg['model'],
+    return ['ok' => true, 'configured' => $cfg['engine'] !== '', 'engine' => $cfg['engine'], 'worker' => $s['worker'] ?? null, 'enabled' => (bool)$s['enabled'], 'since' => $s['since'], 'model' => $cfg['model'],
         'cap' => $cfg['cap'], 'spent' => ab_spent($s), 'lastTick' => $s['lastTick'], 'lastCron' => $s['lastCron'], 'jobs' => array_slice($jobs, 0, 60), 'log' => array_slice($s['log'], -12),
         'zips' => count(ab_zips())];
 }
@@ -384,8 +483,10 @@ function ab_admin_do($do, $file) {
     } elseif ($do === 'stop') {
         $j = ab_read()['jobs'][$file] ?? null;
         if (!$j) throw new OimFail('No build for that couple.');
-        if ($j['status'] === 'building' && $j['response']) { try { ab_http('POST', '/v1/responses/' . rawurlencode($j['response']) . '/cancel'); } catch (Throwable $e) {} }
-        if (!empty($j['container'])) { try { ab_http('DELETE', '/v1/containers/' . rawurlencode($j['container'])); } catch (Throwable $e) {} }
+        if (($j['engine'] ?? 'api') === 'api') {
+            if ($j['status'] === 'building' && $j['response']) { try { ab_http('POST', '/v1/responses/' . rawurlencode($j['response']) . '/cancel'); } catch (Throwable $e) {} }
+            if (!empty($j['container'])) { try { ab_http('DELETE', '/v1/containers/' . rawurlencode($j['container'])); } catch (Throwable $e) {} }
+        } // on Brett's computer, the builder stops at its next check-in
         ab_job_update($file, function (&$x, &$s) { $x['status'] = 'stopped'; $x['by'] = 'stopped'; $x['error'] = 'Stopped by the team.'; ab_log($s, 'Stopped ' . $x['names']); });
     } elseif ($do !== 'status') throw new OimFail('Unknown choice.');
     return ab_status();
@@ -402,6 +503,16 @@ if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
     header('Cache-Control: no-store');
     header('X-Robots-Tag: noindex, nofollow');
     $cfg = ab_config();
+    if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') { // Brett's computer
+        $raw = file_get_contents('php://input');
+        $in = strlen((string)$raw) <= 8000000 ? json_decode((string)$raw, true) : null;
+        $GLOBALS['oim_throw'] = true;
+        try { $r = ab_worker(is_array($in) ? $in : []); }
+        catch (OimFail $e) { http_response_code($e->getCode() === 403 ? 403 : 400); $r = ['ok' => false, 'error' => $e->getMessage()]; }
+        catch (Throwable $e) { http_response_code(500); $r = ['ok' => false, 'error' => 'Server problem: ' . $e->getMessage()]; }
+        echo json_encode($r, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        exit;
+    }
     if ($cfg['token'] === '' || !hash_equals($cfg['token'], (string)($_GET['token'] ?? ''))) { http_response_code(403); echo '{"ok":false}'; exit; }
     @set_time_limit(120);
     try { $r = ab_tick('web'); } catch (Throwable $e) { $r = ['ok' => false, 'error' => $e->getMessage()]; }
