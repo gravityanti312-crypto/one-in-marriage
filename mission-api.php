@@ -12,20 +12,26 @@
  *   mission-data/removed/            couples the operator removed (kept, not deleted)
  * Private journals never reach the server; they stay on each person's phone.
  */
-header('Content-Type: application/json; charset=utf-8');
-header('Cache-Control: no-store');
-header('Referrer-Policy: no-referrer');
-header('X-Robots-Tag: noindex, nofollow');
-
+/* auto-build.php loads this file as a library (OIM_LIB): the functions only, no
+   request handling, and fail() throws instead of answering the browser. */
+if (!defined('OIM_LIB')) {
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store');
+    header('Referrer-Policy: no-referrer');
+    header('X-Robots-Tag: noindex, nofollow');
+}
+class OimFail extends Exception {}
 function out($a, $code = 200) { http_response_code($code); echo json_encode($a, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES); exit; }
-function fail($msg, $code = 400, $extra = []) { out(array_merge(['ok' => false, 'error' => $msg], $extra), $code); }
+function fail($msg, $code = 400, $extra = []) { if (defined('OIM_LIB') || !empty($GLOBALS['oim_throw'])) throw new OimFail($msg, $code); out(array_merge(['ok' => false, 'error' => $msg], $extra), $code); }
 
-if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') fail('Use POST.', 405);
-$raw = file_get_contents('php://input');
-if ($raw === false || strlen($raw) > 6000000) fail('That request is too large.', 413);
-$in = json_decode($raw, true);
-if (!is_array($in)) fail('Bad request.');
-$action = (string)($in['action'] ?? '');
+if (!defined('OIM_LIB')) {
+    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') fail('Use POST.', 405);
+    $raw = file_get_contents('php://input');
+    if ($raw === false || strlen($raw) > 6000000) fail('That request is too large.', 413);
+    $in = json_decode($raw, true);
+    if (!is_array($in)) fail('Bad request.');
+    $action = (string)($in['action'] ?? '');
+}
 
 const SLOTS = ['partner_a', 'partner_b'];
 const GRADES = ['A', 'B', 'C', 'D', 'F', 'U'];
@@ -268,7 +274,7 @@ function summary($c) {
         'emails' => obj($c['emails'] ?? []), 'invites' => obj($c['invites'] ?? []),
         // Ready to send: a game made from a dropped file waits here until the team sends it.
         'hold' => !empty($c['hold']) ? $c['hold'] : null, 'sentAt' => $c['sentAt'] ?? null,
-        'notes' => array_values($c['notes'] ?? []), 'plans' => array_values($c['plans'] ?? []), 'restarted' => $c['restarted'] ?? null];
+        'notes' => array_values($c['notes'] ?? []), 'plans' => array_values($c['plans'] ?? []), 'restarted' => $c['restarted'] ?? null, 'autobuilt' => $c['autobuilt'] ?? null];
 }
 /** The game's reward budget plans, for choosing one in admin: [{id, cap}] (cap in dollars). */
 function plan_list($g) {
@@ -484,7 +490,46 @@ function settings_from($in, $g) {
     return ['basis' => $basis, 'target' => $target, 'budget' => $budget];
 }
 
+/** Makes a couple's game (the admin page, or auto-build.php). Returns [couple, emails sent, weekend from survey or '']. */
+function create_game($in) {
+    $na = clip($in['names']['partner_a'] ?? '', 30); $nb = clip($in['names']['partner_b'] ?? '', 30);
+    if ($na === '' || $nb === '') fail('Add both first names.');
+    // The weekend comes from the couple's own survey when there is one, never from a choice on the page.
+    $fromSurvey = survey_weekend($in['emails'] ?? [], (string)($in['program'] ?? ''));
+    $program = $fromSurvey !== '' ? $fromSurvey : clean_program($in['program'] ?? '');
+    $g = isset($in['game']) && $in['game'] !== null ? clean_game($in['game']) : null;
+    $id = bin2hex(random_bytes(6));
+    $c = array_merge(blank_state(), [
+        'id' => $id, 'created' => gmdate('c'), 'updated' => gmdate('c'),
+        'title' => $g ? clip($g['title'] ?? 'Mission Control', 120) : BUILTIN_TITLE,
+        'gameRef' => $g ? 'file' : 'builtin', 'gameHash' => null,
+        'names' => ['partner_a' => $na, 'partner_b' => $nb],
+        'program' => $program,
+        'settings' => array_merge(settings_from($in, $g), ['tz' => 'America/Denver']),
+        'keys' => ['partner_a' => bin2hex(random_bytes(16)), 'partner_b' => bin2hex(random_bytes(16))],
+        'team' => $g ? clip($g['team']['name'] ?? '', 60) : '',
+        'emails' => ['partner_a' => clean_email($in['emails']['partner_a'] ?? ''), 'partner_b' => clean_email($in['emails']['partner_b'] ?? '')],
+        'invites' => [],
+        'plans' => plan_list($g),
+    ]);
+    foreach (SLOTS as $s) if (trim((string)($in['emails'][$s] ?? '')) !== '' && $c['emails'][$s] === '') fail('Check the email address for ' . $c['names'][$s] . '.');
+    // A dropped game file waits in Ready to send until the team sends it.
+    // Made that way, it is never a second game for the same couple and weekend.
+    if (!empty($in['hold'])) {
+        $dup = same_couple_game($c['emails'], $program);
+        if ($dup !== '') fail($dup . ' already have a game for ' . $program . '. Nothing was added.', 409);
+        $c['hold'] = ['at' => gmdate('c'), 'by' => clip($in['who'] ?? '', 40), 'wait' => false];
+        $in['send'] = false;
+    }
+    if ($g) { $json = json_encode($g, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES); $c['gameHash'] = substr(hash('sha256', $json), 0, 16); if (@file_put_contents(game_path($id), $json) === false) fail('Could not save the game file.', 500); }
+    create_file(couple_path($id), $c);
+    $results = [];
+    if (!empty($in['send'])) { list($c, $results) = send_invites($id, array_values(array_filter(SLOTS, function ($s) use ($c) { return $c['emails'][$s] !== ''; }))); }
+    return [$c, $results, $fromSurvey];
+}
+
 /* ---------- routes ---------- */
+if (!defined('OIM_LIB')) {
 if ($action === 'load' || $action === 'act') {
     list($c, $slot) = player_auth($in['k'] ?? '');
     if ($action === 'act') {
@@ -511,39 +556,7 @@ if (strpos($action, 'admin_') === 0) {
             usort($list, function ($a, $b) { return strcmp($b['created'], $a['created']); });
             out(['ok' => true, 'couples' => $list, 'programs' => oim_weekends()]);
         case 'admin_create':
-            $na = clip($in['names']['partner_a'] ?? '', 30); $nb = clip($in['names']['partner_b'] ?? '', 30);
-            if ($na === '' || $nb === '') fail('Add both first names.');
-            // The weekend comes from the couple's own survey when there is one, never from a choice on the page.
-            $fromSurvey = survey_weekend($in['emails'] ?? [], (string)($in['program'] ?? ''));
-            $program = $fromSurvey !== '' ? $fromSurvey : clean_program($in['program'] ?? '');
-            $g = isset($in['game']) && $in['game'] !== null ? clean_game($in['game']) : null;
-            $id = bin2hex(random_bytes(6));
-            $c = array_merge(blank_state(), [
-                'id' => $id, 'created' => gmdate('c'), 'updated' => gmdate('c'),
-                'title' => $g ? clip($g['title'] ?? 'Mission Control', 120) : BUILTIN_TITLE,
-                'gameRef' => $g ? 'file' : 'builtin', 'gameHash' => null,
-                'names' => ['partner_a' => $na, 'partner_b' => $nb],
-                'program' => $program,
-                'settings' => array_merge(settings_from($in, $g), ['tz' => 'America/Denver']),
-                'keys' => ['partner_a' => bin2hex(random_bytes(16)), 'partner_b' => bin2hex(random_bytes(16))],
-                'team' => $g ? clip($g['team']['name'] ?? '', 60) : '',
-                'emails' => ['partner_a' => clean_email($in['emails']['partner_a'] ?? ''), 'partner_b' => clean_email($in['emails']['partner_b'] ?? '')],
-                'invites' => [],
-                'plans' => plan_list($g),
-            ]);
-            foreach (SLOTS as $s) if (trim((string)($in['emails'][$s] ?? '')) !== '' && $c['emails'][$s] === '') fail('Check the email address for ' . $c['names'][$s] . '.');
-            // A dropped game file waits in Ready to send until the team sends it.
-            // Made that way, it is never a second game for the same couple and weekend.
-            if (!empty($in['hold'])) {
-                $dup = same_couple_game($c['emails'], $program);
-                if ($dup !== '') fail($dup . ' already have a game for ' . $program . '. Nothing was added.', 409);
-                $c['hold'] = ['at' => gmdate('c'), 'by' => clip($in['who'] ?? '', 40), 'wait' => false];
-                $in['send'] = false;
-            }
-            if ($g) { $json = json_encode($g, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES); $c['gameHash'] = substr(hash('sha256', $json), 0, 16); if (@file_put_contents(game_path($id), $json) === false) fail('Could not save the game file.', 500); }
-            create_file(couple_path($id), $c);
-            $results = [];
-            if (!empty($in['send'])) { list($c, $results) = send_invites($id, array_values(array_filter(SLOTS, function ($s) use ($c) { return $c['emails'][$s] !== ''; }))); }
+            list($c, $results, $fromSurvey) = create_game($in);
             out(['ok' => true, 'couple' => summary($c), 'sent' => $results, 'mail' => mail_ready(), 'weekendFrom' => $fromSurvey !== '' ? 'survey' : 'chosen']);
         case 'admin_update':
             $id = (string)($in['id'] ?? '');
@@ -611,6 +624,23 @@ if (strpos($action, 'admin_') === 0) {
             out(['ok' => true, 'couple' => summary($c)]);
         case 'admin_surveys':
             out(['ok' => true, 'couples' => survey_couples(), 'mail' => mail_ready()]);
+        case 'admin_autobuild':
+            // Auto-build with ChatGPT: status, on/off, build one couple now, retry, stop, or run a check now.
+            if (!is_file(__DIR__ . '/auto-build.php')) out(['ok' => true, 'installed' => false]);
+            require_once __DIR__ . '/auto-build.php';
+            try {
+                $do = (string)($in['do'] ?? 'status');
+                if ($do === 'tick') { @set_time_limit(120); ab_tick('admin'); out(ab_status() + ['installed' => true]); }
+                out(ab_admin($do, (string)($in['file'] ?? '')) + ['installed' => true]);
+            } catch (OimFail $e) { fail($e->getMessage()); }
+        case 'admin_notes_file':
+            // The facilitator notes ChatGPT wrote with an auto-built game (team only).
+            $c = read_couple((string)($in['id'] ?? ''));
+            if (!$c) fail('That couple was not found.', 404);
+            $p = md_dir('autobuild/notes') . '/' . $c['id'] . '.md';
+            if (!is_file($p)) fail('There are no facilitator notes for this game.', 404);
+            $nm = preg_replace('/[^A-Za-z0-9]+/', '_', $c['names']['partner_a'] . '_' . $c['names']['partner_b']) . '_facilitator_notes.md';
+            out(['ok' => true, 'name' => $nm, 'text' => (string)file_get_contents($p)]);
         case 'admin_survey_file':
             $file = (string)($in['file'] ?? '');
             if (!preg_match('/^[a-z0-9-]{1,160}\.md$/', $file)) fail('That file name isn\'t valid.');
@@ -674,3 +704,4 @@ if (strpos($action, 'admin_') === 0) {
     }
 }
 fail('Unknown action.');
+}
