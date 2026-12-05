@@ -291,6 +291,24 @@ function same_couple_game($emails, $program, $skipId = '') {
     }
     return '';
 }
+/**
+ * The weekend a couple chose, from their finished survey (both emails match).
+ * A game always goes into that weekend, whatever the page sent. A couple with
+ * finished surveys for more than one weekend (they came back) gets the one the
+ * page asked for if it is one of theirs, else the one still without a game,
+ * else the newest. '' when no finished survey has both emails.
+ */
+function survey_weekend($emails, $wanted) {
+    $em = [clean_email($emails['partner_a'] ?? ''), clean_email($emails['partner_b'] ?? '')];
+    if ($em[0] === '' || $em[1] === '' || $em[0] === $em[1]) return '';
+    $hits = [];
+    foreach (survey_couples() as $s) if (in_array($s['a']['email'], $em, true) && in_array($s['b']['email'], $em, true)) $hits[] = $s;
+    if (!$hits) return '';
+    $pick = function ($s) { return oim_weekend_find($s['program']) ?: $s['program']; };
+    foreach ($hits as $s) if ($wanted !== '' && oim_weekend_key($s['program']) === oim_weekend_key($wanted)) return $pick($s);
+    foreach ($hits as $s) if (!$s['hasGame']) return $pick($s);
+    return $pick($hits[0]); // newest first
+}
 /** When each couple's game builder file was last downloaded or copied (so the team sees which are new). */
 function taken_path() { return md_dir() . '/builder-files-taken.json'; }
 function taken_list() { $t = json_decode((string)@file_get_contents(taken_path()), true); return is_array($t) ? $t : []; }
@@ -495,7 +513,9 @@ if (strpos($action, 'admin_') === 0) {
         case 'admin_create':
             $na = clip($in['names']['partner_a'] ?? '', 30); $nb = clip($in['names']['partner_b'] ?? '', 30);
             if ($na === '' || $nb === '') fail('Add both first names.');
-            $program = clean_program($in['program'] ?? '');
+            // The weekend comes from the couple's own survey when there is one, never from a choice on the page.
+            $fromSurvey = survey_weekend($in['emails'] ?? [], (string)($in['program'] ?? ''));
+            $program = $fromSurvey !== '' ? $fromSurvey : clean_program($in['program'] ?? '');
             $g = isset($in['game']) && $in['game'] !== null ? clean_game($in['game']) : null;
             $id = bin2hex(random_bytes(6));
             $c = array_merge(blank_state(), [
@@ -524,11 +544,15 @@ if (strpos($action, 'admin_') === 0) {
             create_file(couple_path($id), $c);
             $results = [];
             if (!empty($in['send'])) { list($c, $results) = send_invites($id, array_values(array_filter(SLOTS, function ($s) use ($c) { return $c['emails'][$s] !== ''; }))); }
-            out(['ok' => true, 'couple' => summary($c), 'sent' => $results, 'mail' => mail_ready()]);
+            out(['ok' => true, 'couple' => summary($c), 'sent' => $results, 'mail' => mail_ready(), 'weekendFrom' => $fromSurvey !== '' ? 'survey' : 'chosen']);
         case 'admin_update':
             $id = (string)($in['id'] ?? '');
             if (!read_couple($id)) fail('That couple was not found.', 404);
             $program = array_key_exists('program', $in) ? clean_program($in['program']) : null;
+            if ($program !== null) {
+                $cur = read_couple($id); $sw = survey_weekend($cur['emails'] ?? [], $program);
+                if ($sw !== '' && oim_weekend_key($sw) !== oim_weekend_key($program)) fail('Their survey says ' . $sw . ', so the game stays in that weekend.');
+            }
             $c = with_couple($id, function (&$c) use ($in, $program) {
                 if ($program !== null) $c['program'] = $program;
                 if (isset($in['names'])) foreach (SLOTS as $s) { $v = clip($in['names'][$s] ?? '', 30); need($v !== '', 'Names can\'t be empty.'); $c['names'][$s] = $v; }

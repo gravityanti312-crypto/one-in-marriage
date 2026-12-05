@@ -311,8 +311,10 @@ function newHTML() {
   var eA = P.ea || (gA && gA.email) || '', eB = P.eb || (gB && gB.email) || '';
   var banner = P.note ? '<div class="matched' + (P.warn ? ' warn' : '') + '">' + P.note + '</div>' : '';
   return '<div class="card"><div class="kicker">New game</div><h2 style="margin:4px 0 14px">' + (P.label ? 'Set up a game for ' + esc(P.label) : 'Set up a game') + '</h2>' + banner +
+    // A couple with a finished survey already chose their weekend: it is shown, not chosen (the server uses it too).
+    (P.fromSurvey && P.program ? '<div class="field"><label class="f">Weekend</label><input type="hidden" id="wk" value="' + esc(P.program) + '"><div class="matched" style="margin:0">' + esc(P.program) + ' <span style="font-weight:500">— the weekend they chose on their survey</span></div></div>' :
     '<div class="field"><label class="f" for="wk">Weekend</label><select class="input" id="wk"><option value="">Choose the weekend…</option>' +
-      programs.map(function (w) { return '<option value="' + esc(w) + '"' + (sameWk(w, P.program || weekend) ? ' selected' : '') + '>' + esc(w) + '</option>'; }).join('') + '</select></div>' +
+      programs.map(function (w) { return '<option value="' + esc(w) + '"' + (sameWk(w, P.program || weekend) ? ' selected' : '') + '>' + esc(w) + '</option>'; }).join('') + '</select><div class="muted small" style="margin-top:4px">No finished survey matches yet. If they finish one, their game goes into the weekend on it.</div></div>') +
     '<div class="field"><label class="f">Game</label><div class="seg"><label><input type="radio" name="gm" value="file"' + (newGame || P.label ? ' checked' : '') + '>Their game file (.json from the game creator)</label><label><input type="radio" name="gm" value="builtin"' + (newGame || P.label ? '' : ' checked') + '>Starter game — Operation ONE</label></div>' +
     '<div id="fileBox" class="' + (newGame || P.label ? '' : 'hidden') + '" style="margin-top:10px"><input type="file" id="gf" accept=".json,application/json"><div id="gInfo" class="muted small" style="margin-top:6px">' + (newGame ? 'Loaded: <b>' + esc(newGame.title) + '</b> — ' + newGame.missions.length + ' missions' : 'Choose the couple’s .json game file.') + '</div></div></div>' +
     '<div class="grid2"><div class="field"><label class="f" for="na">Partner A — first name</label><input class="input" id="na" maxlength="30" value="' + esc(nA) + '"></div><div class="field"><label class="f" for="ea">Partner A — email</label><input class="input" id="ea" type="email" value="' + esc(eA) + '" placeholder="For their invitation"></div></div>' +
@@ -343,9 +345,10 @@ function gameCard(c) {
       '<div class="row" style="margin-top:12px"><button class="btn sm" data-test="' + c.id + '">Test mode with this game</button></div>' +
       '<details><summary>More</summary><div class="grid2" style="margin-top:10px"><div class="field"><label class="f">' + esc(c.names.partner_a) + '’s email</label><input class="input" data-em="' + c.id + ':partner_a" type="email" value="' + esc((c.emails || {}).partner_a || '') + '"></div><div class="field"><label class="f">' + esc(c.names.partner_b) + '’s email</label><input class="input" data-em="' + c.id + ':partner_b" type="email" value="' + esc((c.emails || {}).partner_b || '') + '"></div></div>' +
       '<div class="row"><button class="btn sm" data-saveem="' + c.id + '">Save emails</button><button class="btn sm" data-relink="' + c.id + ':partner_a">New link for ' + esc(c.names.partner_a) + '</button><button class="btn sm" data-relink="' + c.id + ':partner_b">New link for ' + esc(c.names.partner_b) + '</button><button class="btn sm danger" data-remove="' + c.id + '">Remove game</button></div>' +
+      (surveyFor(c) >= 0 ? '<p class="small" style="margin:14px 0 0"><b>Weekend:</b> ' + esc(c.program) + ' <span class="muted">— the one they chose on their survey</span></p>' :
       '<div class="grid2" style="margin-top:14px"><div class="field"><label class="f" for="wk-' + c.id + '">Weekend</label><select class="input" id="wk-' + c.id + '" data-wksel="' + c.id + '">' +
-        allWeekends().map(function (w) { return '<option value="' + esc(w) + '"' + (sameWk(w, c.program) ? ' selected' : '') + '>' + esc(w) + '</option>'; }).join('') + '</select></div><div class="field" style="align-self:end"><button class="btn sm" data-movewk="' + c.id + '">Move to this weekend</button></div></div>' +
-      '<p class="muted" style="font-size:13px;margin-bottom:0">A new link stops the old one working (use it if a link was forwarded by mistake) and emails the new one if there’s an address. Removing hides the game; its data is kept on the server. Moving to another weekend keeps the game and its links exactly as they are.</p></details></div>';
+        allWeekends().map(function (w) { return '<option value="' + esc(w) + '"' + (sameWk(w, c.program) ? ' selected' : '') + '>' + esc(w) + '</option>'; }).join('') + '</select></div><div class="field" style="align-self:end"><button class="btn sm" data-movewk="' + c.id + '">Move to this weekend</button></div></div>') +
+      '<p class="muted" style="font-size:13px;margin-bottom:0">A new link stops the old one working (use it if a link was forwarded by mistake) and emails the new one if there’s an address. Removing hides the game; its data is kept on the server. A game whose couple finished the survey always stays in the weekend on that survey.</p></details></div>';
 }
 
 /* ---------- Ready to send ----------
@@ -480,7 +483,7 @@ function openInForm(g) {
   var m = matchSurvey(g), pa = g.partners[0], pb = g.partners[1];
   if (m) {
     var A = m.flip ? m.s.b : m.s.a, B = m.flip ? m.s.a : m.s.b;
-    prefill = { na: A.first || pa.display_name, nb: B.first || pb.display_name, ea: A.email || pa.email || '', eb: B.email || pb.email || '', label: A.first + ' & ' + B.first, program: m.s.program,
+    prefill = { na: A.first || pa.display_name, nb: B.first || pb.display_name, ea: A.email || pa.email || '', eb: B.email || pb.email || '', label: A.first + ' & ' + B.first, program: m.s.program, fromSurvey: true,
       note: (m.s.hasGame ? '⚠︎ ' : '✓ ') + 'Matched to ' + esc(A.first + ' ' + A.last) + ' &amp; ' + esc(B.first + ' ' + B.last) + ' by their ' + m.how + ' — ' + esc(wkDate(m.s.program)) + '. Names, emails and weekend are filled in.' +
         (m.s.hasGame ? ' <b>They already have a game for this weekend</b> — this makes a second one.' : ' Check them and press Create.'), warn: m.s.hasGame };
   } else {
@@ -615,7 +618,7 @@ function wire() {
     api({ action: 'admin_couple_file', id: b.getAttribute('data-allinfo') }).then(function (r) { b.disabled = false; if (!r.ok) return toast(r.error); download(r.name, r.text); toast('Downloaded ' + r.name); });
   }; });
   $$('[data-scopy]').forEach(function (b) { b.onclick = function () { copyFile(+b.getAttribute('data-scopy')); }; });
-  $$('[data-setup]').forEach(function (b) { b.onclick = function () { var s = surveys[+b.getAttribute('data-setup')]; prefill = { na: s.a.first, nb: s.b.first, ea: s.a.email, eb: s.b.email, label: s.a.first + ' & ' + s.b.first, program: s.program }; newGame = null; tab = 'new'; render(); window.scrollTo(0, 0); }; });
+  $$('[data-setup]').forEach(function (b) { b.onclick = function () { var s = surveys[+b.getAttribute('data-setup')]; prefill = { na: s.a.first, nb: s.b.first, ea: s.a.email, eb: s.b.email, label: s.a.first + ' & ' + s.b.first, program: s.program, fromSurvey: true }; newGame = null; tab = 'new'; render(); window.scrollTo(0, 0); }; });
   $$('[name=gm]').forEach(function (r) { r.onchange = function () { $('#fileBox').classList.toggle('hidden', !(r.value === 'file' && r.checked)); if (r.value === 'builtin' && r.checked && newGame) { newGame = null; render(); } }; });
   if ($('#gf')) $('#gf').onchange = function () { readGame(this.files[0], function (m) { $('#gInfo').textContent = m; }); };
   if ($('#dropFile')) $('#dropFile').onchange = function () { var f = [].slice.call(this.files); this.value = ''; dropFiles(f); };
