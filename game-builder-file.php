@@ -155,7 +155,7 @@ function gb_markdown($coupleMd, $A, $B, $program, $reg = null, $withGame = false
         : "- Section 2 below (phones, payment) is for the team only. Never put it in the game, the JSON, the PDFs or the cards.\n";
     $md .= "- Deliver the complete app-ready JSON as **`" . gb_json_name($wa, $wb) . "`** (schema_version 2.2.0) along with the usual PDFs.\n\n";
     $md .= "**Then:** open **oneinmarriage.com/admin.html**, log in, and drop that .json file on the page. ";
-    $md .= "It finds this couple by their emails, fills in names, emails and weekend, and you press **Create game & email both**.\n\n";
+    $md .= "It finds this couple by their emails and waits in **Ready to send** (nobody is emailed yet). When the team is happy, one press of **Send all** emails each partner their own link.\n\n";
 
     $md .= "---\n\n" . gb_team_markdown(2, $na, $nb, $ea, $eb, $weekend, $reg);
     $md .= "\n---\n\n## 3. The couple file — full answers and Section 7\n\n";

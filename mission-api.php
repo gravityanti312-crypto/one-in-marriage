@@ -265,7 +265,42 @@ function summary($c) {
                         'partner_b' => !empty($c['commits']['partner_b']) && $c['commits']['partner_b']['startDate'] === $c['startDate']],
         'started' => $d['committed'], 'open' => $d['started'], 'day' => $d['day'], 'finished' => $d['finished'], 'graded' => $graded,
         'keys' => ['partner_a' => link_for($c, 'partner_a'), 'partner_b' => link_for($c, 'partner_b')], 'updated' => $c['updated'] ?? $c['created'],
-        'emails' => obj($c['emails'] ?? []), 'invites' => obj($c['invites'] ?? [])];
+        'emails' => obj($c['emails'] ?? []), 'invites' => obj($c['invites'] ?? []),
+        // Ready to send: a game made from a dropped file waits here until the team sends it.
+        'hold' => !empty($c['hold']) ? $c['hold'] : null, 'sentAt' => $c['sentAt'] ?? null,
+        'notes' => array_values($c['notes'] ?? []), 'plans' => array_values($c['plans'] ?? [])];
+}
+/** The game's reward budget plans, for choosing one in admin: [{id, cap}] (cap in dollars). */
+function plan_list($g) {
+    $out = [];
+    if ($g && !empty($g['budget_plans']) && is_array($g['budget_plans'])) foreach ($g['budget_plans'] as $p) {
+        $id = clip($p['id'] ?? '', 40); if ($id === '') continue;
+        $out[] = ['id' => $id, 'cap' => (int)round(((int)($p['total_cap_minor'] ?? 0)) / 100)];
+    }
+    return $out;
+}
+/** Another live game for the same two emails on the same weekend? Returns its names, else ''. */
+function same_couple_game($emails, $program, $skipId = '') {
+    $em = array_values(array_filter([clean_email($emails['partner_a'] ?? ''), clean_email($emails['partner_b'] ?? '')]));
+    if (count($em) !== 2) return '';
+    foreach (glob(md_dir('couples') . '/*.json') ?: [] as $f) {
+        $g = json_decode((string)file_get_contents($f), true);
+        if (!is_array($g) || ($g['id'] ?? '') === $skipId || oim_weekend_key(program_of($g)) !== oim_weekend_key($program)) continue;
+        $ge = array_values(array_filter((array)($g['emails'] ?? [])));
+        if (in_array($em[0], $ge, true) && in_array($em[1], $ge, true)) return $g['names']['partner_a'] . ' & ' . $g['names']['partner_b'];
+    }
+    return '';
+}
+/** When each couple's game builder file was last downloaded or copied (so the team sees which are new). */
+function taken_path() { return md_dir() . '/builder-files-taken.json'; }
+function taken_list() { $t = json_decode((string)@file_get_contents(taken_path()), true); return is_array($t) ? $t : []; }
+function mark_taken($file) {
+    $fh = @fopen(taken_path(), 'c+'); if (!$fh) return;
+    flock($fh, LOCK_EX);
+    $t = json_decode((string)stream_get_contents($fh), true); if (!is_array($t)) $t = [];
+    $t[$file] = gmdate('c');
+    ftruncate($fh, 0); rewind($fh); fwrite($fh, json_encode($t, JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT));
+    fflush($fh); flock($fh, LOCK_UN); fclose($fh);
 }
 
 /* ---------- invitations by email ----------
@@ -313,10 +348,22 @@ function send_invite(&$c, $slot) {
     $c['invites'][$slot] = ['to' => $to, 'at' => gmdate('c'), 'ok' => $ok];
     return $ok ? ['ok' => true] : ['ok' => false, 'error' => 'The email to ' . $to . ' could not be sent. Copy the link instead.'];
 }
-function send_invites($id, $slots) {
+/**
+ * $onlyHeld: send only if the game is still waiting in Ready to send. Checked
+ * inside the lock, so two people pressing "Send all" at once never email a
+ * couple twice. Once everyone with an email has been emailed, the game leaves
+ * Ready to send.
+ */
+function send_invites($id, $slots, $onlyHeld = false) {
     $results = [];
-    $c = with_couple($id, function (&$c) use ($slots, &$results) {
+    $c = with_couple($id, function (&$c) use ($slots, &$results, $onlyHeld) {
+        if ($onlyHeld && empty($c['hold'])) return;
         foreach ($slots as $s) if (in_array($s, SLOTS, true)) $results[$s] = send_invite($c, $s);
+        if (!empty($c['hold'])) {
+            $all = true; $any = false;
+            foreach (SLOTS as $s) if (($c['emails'][$s] ?? '') !== '') { $any = true; if (empty($c['invites'][$s]['ok'])) $all = false; }
+            if ($any && $all) { unset($c['hold']); $c['sentAt'] = gmdate('c'); }
+        }
     });
     return [$c, $results];
 }
@@ -332,7 +379,7 @@ function survey_couples() {
     // A survey couple "has a game" only if a game for the same two emails exists
     // for the SAME weekend — a couple who comes back in February needs a new one.
     foreach (glob(md_dir('couples') . '/*.json') ?: [] as $f) { $g = json_decode((string)file_get_contents($f), true); if (!empty($g['emails'])) $games[] = ['emails' => array_values(array_filter((array)$g['emails'])), 'program' => oim_weekend_key(program_of($g))]; }
-    $out = [];
+    $out = []; $taken = taken_list();
     foreach ($match as $program => $grp) {
         foreach ($grp['couples'] as $cp) {
             $A = sf_who($active[$cp['a']]['post']); $B = sf_who($active[$cp['b']]['post']);
@@ -340,7 +387,7 @@ function survey_couples() {
             foreach ($games as $gm) if ($gm['program'] === oim_weekend_key($program) && in_array($A['email'], $gm['emails'], true) && in_array($B['email'], $gm['emails'], true)) $has = true;
             $out[] = ['program' => $program, 'a' => ['first' => $A['first'], 'last' => $A['last'], 'email' => $A['email'], 'at' => $active[$cp['a']]['at']],
                 'b' => ['first' => $B['first'], 'last' => $B['last'], 'email' => $B['email'], 'at' => $active[$cp['b']]['at']],
-                'file' => $files['couple'][$cp['a']] ?? '', 'hasGame' => $has];
+                'file' => $files['couple'][$cp['a']] ?? '', 'hasGame' => $has, 'taken' => $taken[$files['couple'][$cp['a']] ?? ''] ?? null];
         }
     }
     usort($out, function ($x, $y) { return strcmp(max($y['a']['at'], $y['b']['at']), max($x['a']['at'], $x['b']['at'])); });
@@ -462,8 +509,17 @@ if (strpos($action, 'admin_') === 0) {
                 'team' => $g ? clip($g['team']['name'] ?? '', 60) : '',
                 'emails' => ['partner_a' => clean_email($in['emails']['partner_a'] ?? ''), 'partner_b' => clean_email($in['emails']['partner_b'] ?? '')],
                 'invites' => [],
+                'plans' => plan_list($g),
             ]);
             foreach (SLOTS as $s) if (trim((string)($in['emails'][$s] ?? '')) !== '' && $c['emails'][$s] === '') fail('Check the email address for ' . $c['names'][$s] . '.');
+            // A dropped game file waits in Ready to send until the team sends it.
+            // Made that way, it is never a second game for the same couple and weekend.
+            if (!empty($in['hold'])) {
+                $dup = same_couple_game($c['emails'], $program);
+                if ($dup !== '') fail($dup . ' already have a game for ' . $program . '. Nothing was added.', 409);
+                $c['hold'] = ['at' => gmdate('c'), 'by' => clip($in['who'] ?? '', 40), 'wait' => false];
+                $in['send'] = false;
+            }
             if ($g) { $json = json_encode($g, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES); $c['gameHash'] = substr(hash('sha256', $json), 0, 16); if (@file_put_contents(game_path($id), $json) === false) fail('Could not save the game file.', 500); }
             create_file(couple_path($id), $c);
             $results = [];
@@ -477,7 +533,15 @@ if (strpos($action, 'admin_') === 0) {
                 if ($program !== null) $c['program'] = $program;
                 if (isset($in['names'])) foreach (SLOTS as $s) { $v = clip($in['names'][$s] ?? '', 30); need($v !== '', 'Names can\'t be empty.'); $c['names'][$s] = $v; }
                 if (isset($in['emails'])) foreach (SLOTS as $s) { $raw = trim((string)($in['emails'][$s] ?? '')); $v = clean_email($raw); need($raw === '' || $v !== '', 'Check the email address for ' . $c['names'][$s] . '.'); $c['emails'][$s] = $v; }
-                if (array_key_exists('target', $in)) { need(!started($c), 'The target is fixed once both partners have committed.'); $c['settings'] = array_merge($c['settings'], settings_from($in, null)); }
+                if (array_key_exists('target', $in)) {
+                    need(!started($c), 'The target is fixed once both partners have committed.');
+                    // Keep the budget unless one is chosen: it must be one of this game's plans.
+                    $keep = $c['settings']['budget'] ?? 'free';
+                    $plans = ['budget_plans' => array_map(function ($p) { return ['id' => $p['id']]; }, $c['plans'] ?? [])];
+                    $new = settings_from(array_merge($in, ['budget' => $in['budget'] ?? $keep]), $plans);
+                    if (empty($c['plans']) && !isset($in['budget'])) $new['budget'] = $keep; // older games: plans weren't stored
+                    $c['settings'] = array_merge($c['settings'], $new);
+                }
             });
             out(['ok' => true, 'couple' => summary($c)]);
         case 'admin_relink':
@@ -492,8 +556,35 @@ if (strpos($action, 'admin_') === 0) {
             if (!read_couple($id)) fail('That couple was not found.', 404);
             $slots = array_values(array_intersect((array)($in['slots'] ?? []), SLOTS));
             if (!$slots) fail('Choose who to invite.');
-            list($c, $results) = send_invites($id, $slots);
-            out(['ok' => true, 'couple' => summary($c), 'sent' => $results]);
+            list($c, $results) = send_invites($id, $slots, !empty($in['onlyHeld']));
+            out(['ok' => true, 'couple' => summary($c), 'sent' => $results, 'skipped' => !empty($in['onlyHeld']) && !$results]);
+        case 'admin_hold':
+            // Ready to send: hold back for now (wait), let go without emailing
+            // (done: the links went out another way), or put back.
+            $id = (string)($in['id'] ?? '');
+            if (!read_couple($id)) fail('That couple was not found.', 404);
+            $do = (string)($in['do'] ?? '');
+            if (!in_array($do, ['wait', 'go', 'done', 'back'], true)) fail('Unknown choice.');
+            $c = with_couple($id, function (&$c) use ($do, $in) {
+                if ($do === 'back') { $c['hold'] = ['at' => gmdate('c'), 'by' => clip($in['who'] ?? '', 40), 'wait' => false]; return; }
+                need(!empty($c['hold']), 'This game was already sent.');
+                if ($do === 'done') { unset($c['hold']); $c['sentAt'] = gmdate('c'); return; }
+                $c['hold']['wait'] = $do === 'wait';
+                $c['hold']['waitBy'] = clip($in['who'] ?? '', 40);
+            });
+            out(['ok' => true, 'couple' => summary($c)]);
+        case 'admin_note':
+            // A short team note on a game, so the team can talk it over before sending.
+            $id = (string)($in['id'] ?? '');
+            if (!read_couple($id)) fail('That couple was not found.', 404);
+            $text = clip($in['text'] ?? '', 1000);
+            if ($text === '') fail('Write a note first.');
+            $c = with_couple($id, function (&$c) use ($text, $in) {
+                $n = $c['notes'] ?? [];
+                $n[] = ['who' => clip($in['who'] ?? '', 40), 'text' => $text, 'at' => gmdate('c')];
+                $c['notes'] = array_slice($n, -60);
+            });
+            out(['ok' => true, 'couple' => summary($c)]);
         case 'admin_surveys':
             out(['ok' => true, 'couples' => survey_couples(), 'mail' => mail_ready()]);
         case 'admin_survey_file':
@@ -511,6 +602,7 @@ if (strpos($action, 'admin_') === 0) {
             }
             $path = dirname(__DIR__) . '/survey-data/couples/' . $file;
             if (!is_file($path)) fail('That couple file isn\'t there yet. Open the survey responses page once so it rebuilds, then try again.', 404);
+            mark_taken($file);
             // The game builder file: the couple file plus instructions for the game
             // creator, the weekend, phones and payment — one file for Brett.
             if (is_file(__DIR__ . '/game-builder-file.php')) {

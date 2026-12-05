@@ -84,6 +84,35 @@ details summary{cursor:pointer;font-weight:700;color:var(--sage-deep);margin-top
 .wkbar button[aria-pressed=true]{background:var(--sage);border-color:var(--sage);color:#fff}
 .wkhead{margin:24px 0 2px;font-size:19px}
 .wkhead small{font-family:inherit;font-weight:600;font-size:14px;color:var(--muted)}
+/* Survey → game → send: where every couple is */
+.pipe{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:16px}
+@media (max-width:640px){.pipe{grid-template-columns:1fr}}
+.pipe>*{position:relative;background:var(--paper);border:1px solid var(--line);border-radius:18px;padding:14px 16px;text-align:left;font:inherit;color:inherit}
+.pipe button{cursor:pointer}
+.pipe b{display:block;font-family:'Lora',Georgia,serif;font-size:30px;line-height:1.1}
+.pipe strong{display:block;font-size:15px}
+.pipe span{display:block;font-size:13px;color:var(--body);margin-top:2px}
+.pipe .on{border-color:var(--gold);background:#fbf4e4}
+.pipe .go{border-color:var(--sage);background:var(--sage-soft)}
+.pipe>*:not(:last-child)::after{content:'→';position:absolute;right:-9px;top:50%;transform:translateY(-50%);color:var(--muted);font-weight:700;z-index:1}
+@media (max-width:640px){.pipe>*:not(:last-child)::after{content:'↓';right:50%;top:auto;bottom:-14px;transform:none}}
+.ready{border:2px solid var(--gold);background:#fffaf0}
+.rrow{border-top:1px solid var(--line);padding:14px 0}
+.rrow:first-of-type{border-top:0}
+.rrow.wait{opacity:.72}
+.rrow h3{font-size:17px}
+.rrow .meta{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 8px}
+.rbox{background:#fff;border:1px solid var(--line);border-radius:14px;padding:12px;margin-top:10px}
+.note{border-left:3px solid var(--gold);padding:4px 0 4px 10px;margin:0 0 8px}
+.note small{display:block;color:var(--muted);font-size:12px}
+.note p{margin:2px 0 0;white-space:pre-wrap;font-size:14.5px}
+textarea.input{min-height:70px;resize:vertical;font-family:inherit}
+.sendbar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-top:16px;padding-top:16px;border-top:1px solid var(--line)}
+.btn.big{min-height:54px;padding:12px 26px;font-size:17px}
+.prog{height:10px;border-radius:99px;background:var(--line);overflow:hidden;margin-top:10px}
+.prog i{display:block;height:100%;background:var(--sage);width:0;transition:width .3s}
+.rep li{margin:4px 0}
+.rep .ok{color:var(--sage-deep)}.rep .no{color:var(--red)}
 </style>
 </head>
 <body>
@@ -97,6 +126,9 @@ var API = 'mission-api.php';
 var PW = sessionStorage.getItem('oim-op-pw') || '';
 var couples = [], surveys = [], mailReady = null, newGame = null, prefill = null, justMade = null, tab = 'games';
 var programs = [], weekend = '';
+var dropReport = null, sending = false, sendReport = null, openBox = {};
+var me = ''; try { me = localStorage.getItem('oim-admin-me') || ''; } catch (e) {}
+function setMe(n) { me = String(n || '').trim().slice(0, 40); try { localStorage.setItem('oim-admin-me', me); } catch (e) {} }
 try { weekend = sessionStorage.getItem('oim-admin-weekend') || ''; } catch (e) {}
 function $(s) { return document.querySelector(s); }
 function $$(s) { return [].slice.call(document.querySelectorAll(s)); }
@@ -218,6 +250,7 @@ function wkBar() {
     list.map(function (w) { return '<button data-wk="' + esc(w) + '" aria-pressed="' + (!!weekend && sameWk(w, weekend)) + '">' + esc(wkDate(w)) + ' (' + count(w) + ')</button>'; }).join('') + '</div>';
 }
 function status(c) {
+  if (c.hold) return '<span class="pill" style="background:#fbf0d6">' + (c.hold.wait ? 'Held back — not emailed' : 'Ready to send — not emailed yet') + '</span>';
   if (c.started) return !c.open ? '<span class="pill ok">Starts ' + esc(niceDate(c.startDate)) + '</span>' : c.finished ? '<span class="pill ok">Complete — all 90 graded</span>' : '<span class="pill ok">On mission ' + c.day + ' of 90 · ' + c.graded + ' graded</span>';
   var n = (c.committed.partner_a ? 1 : 0) + (c.committed.partner_b ? 1 : 0);
   return '<span class="pill">' + (c.startDate ? 'Day 1 proposed: ' + esc(niceDate(c.startDate)) + ' · ' : '') + n + ' of 2 committed</span>';
@@ -242,8 +275,10 @@ function render() {
   $('#signOut').classList.remove('hidden');
   var ready = shownSurveys().filter(function (s) { return !s.hasGame; });
   var h = '<div class="row" style="justify-content:space-between"><div><div class="kicker">Admin</div><h1 style="margin-top:4px">Mission Control</h1></div><div class="row"><button class="btn" id="testStarter">Test mode: starter game</button></div></div>';
-  h += '<details class="card"' + (couples.length ? '' : ' open') + '><summary style="margin:0">How it works \u2014 survey to game in 5 steps</summary><div class="flow"><div><b><i>1</i>Survey</b><span>Each partner fills in THE 90 survey on their phone.</span></div><div class="' + (ready.length ? 'here' : '') + '"><b><i>2</i>One file</b><span>When both finish, they appear under “Finished surveys”. Download their game builder file — everything is in it.</span></div><div><b><i>3</i>Game creator</b><span>Give that one file to the game creator. It makes the game .json.</span></div><div><b><i>4</i>Drop it here</b><span>Drop the .json on the green box. The couple, emails and weekend fill in by themselves.</span></div><div><b><i>5</i>Create &amp; email</b><span>Press Create — each partner is emailed their own login link.</span></div></div></details>';
-  if (tab !== 'new' || !newGame) h += '<label class="drop" id="drop"><span class="ic" aria-hidden="true">⬇︎</span><span><b>Got a finished game? Drop the .json file here</b><span class="muted small">Or tap to choose it. The site finds the couple from their emails and fills everything in.</span></span><input type="file" id="dropFile" accept=".json,application/json"></label>';
+  var held = heldGames();
+  h += '<details class="card"' + (couples.length ? '' : ' open') + '><summary style="margin:0">How it works \u2014 survey to game in 5 steps</summary><div class="flow"><div><b><i>1</i>Survey</b><span>Each partner fills in THE 90 survey on their phone.</span></div><div class="' + (ready.length ? 'here' : '') + '"><b><i>2</i>Builder files</b><span>When both finish, the couple waits for a game. One button downloads every new game builder file.</span></div><div><b><i>3</i>ChatGPT</b><span>Brett drops the builder files into the Game Builder GPT. It makes each couple’s .json.</span></div><div><b><i>4</i>Drop them here</b><span>Drop all the .json files on the green box at once. Each finds its couple and waits in Ready to send. Nobody is emailed.</span></div><div class="' + (held.length ? 'here' : '') + '"><b><i>5</i>Send all</b><span>Test them, talk them over, then one press emails every couple their own links.</span></div></div></details>';
+  if (tab !== 'new' || !newGame) h += '<label class="drop" id="drop"><span class="ic" aria-hidden="true">⬇︎</span><span><b>Got finished games? Drop the .json files here — one or many</b><span class="muted small">Or tap to choose them. Each game finds its couple by their emails and waits in Ready to send. Nobody is emailed until you press Send.</span></span><input type="file" id="dropFile" accept=".json,application/json" multiple></label>';
+  if (dropReport) h += reportHTML();
   if (mailReady === false) h += '<div class="card" style="border-color:#e5c3b9"><b>Email isn’t available on this server.</b> <span class="muted">Games still work — copy each link and text it instead.</span></div>';
   if (justMade) {
     var c = justMade;
@@ -253,7 +288,7 @@ function render() {
   if (tab !== 'new') h += wkBar();
   if (tab === 'surveys') h += surveysHTML();
   else if (tab === 'new') h += newHTML();
-  else h += gamesHTML();
+  else h += pipeHTML() + readyHTML() + gamesHTML();
   $('#app').innerHTML = h;
   wire();
 }
@@ -264,7 +299,7 @@ function surveysHTML() {
   else if (!list.length) h += '<div class="empty">No completed couples yet. Each partner fills in the survey from <a href="links.html">the links page</a>; when both have finished they appear here.</div>';
   else h += list.map(function (s) {
     var i = surveys.indexOf(s);
-    return '<div class="srow"><div><b>' + esc(s.a.first + ' ' + s.a.last) + ' &amp; ' + esc(s.b.first + ' ' + s.b.last) + '</b> ' + (s.hasGame ? '<span class="pill ok">Game created</span>' : '<span class="pill">Needs a game</span>') +
+    return '<div class="srow"><div><b>' + esc(s.a.first + ' ' + s.a.last) + ' &amp; ' + esc(s.b.first + ' ' + s.b.last) + '</b> ' + (s.hasGame ? '<span class="pill ok">Game created</span>' : '<span class="pill">Needs a game</span> ' + (s.taken ? '<span class="pill" title="Someone downloaded or copied their game builder file">Builder file taken ' + esc(when(s.taken)) + '</span>' : '<span class="pill bad">New — builder file not taken yet</span>')) +
       '<div class="muted small">' + esc(s.program) + ' · finished ' + esc(when(s.a.at > s.b.at ? s.a.at : s.b.at)) + '</div></div><div class="row">' +
       (s.file ? fileButtons(i) : '') + (s.hasGame ? '' : '<button class="btn sm" data-setup="' + i + '">Set up by hand</button>') + '</div></div>';
   }).join('');
@@ -312,6 +347,80 @@ function gameCard(c) {
         allWeekends().map(function (w) { return '<option value="' + esc(w) + '"' + (sameWk(w, c.program) ? ' selected' : '') + '>' + esc(w) + '</option>'; }).join('') + '</select></div><div class="field" style="align-self:end"><button class="btn sm" data-movewk="' + c.id + '">Move to this weekend</button></div></div>' +
       '<p class="muted" style="font-size:13px;margin-bottom:0">A new link stops the old one working (use it if a link was forwarded by mistake) and emails the new one if there’s an address. Removing hides the game; its data is kept on the server. Moving to another weekend keeps the game and its links exactly as they are.</p></details></div>';
 }
+
+/* ---------- Ready to send ----------
+   A game made from a dropped file waits here, with nobody emailed, until the
+   team presses Send. Anyone on the team can test it, change the target, leave a
+   note or hold it back first. */
+function heldGames() { return couples.filter(function (c) { return !!c.hold; }); }
+function sendable(c) { return c.hold && !c.hold.wait && pendingSlots(c).length > 0; }
+/** Who still needs their email: has an address and hasn't been emailed it successfully (a retry never emails someone twice). */
+function pendingSlots(c) { return ['partner_a', 'partner_b'].filter(function (s) { return (c.emails || {})[s] && !(c.invites && c.invites[s] && c.invites[s].ok && c.invites[s].to === c.emails[s]); }); }
+function emailCount(c) { return pendingSlots(c).length; }
+var DAILY = 100; // Resend free plan: 100 emails a day, every recipient counts
+function usedToday() {
+  var d = new Date().toISOString().slice(0, 10), n = 0;
+  couples.forEach(function (c) { ['partner_a', 'partner_b'].forEach(function (s) { var i = c.invites && c.invites[s]; if (i && String(i.at).slice(0, 10) === d) n++; }); });
+  return n;
+}
+function targetText(c) { var t = c.settings || {}; return t.target ? 'Target ' + t.target + ' ' + (t.basis === 'A' ? 'A' : 'A or B') + ' days' : 'No target — milestones are off'; }
+function budgetText(c) { var b = (c.settings || {}).budget || 'free', p = (c.plans || []).filter(function (x) { return x.id === b; })[0]; return 'Rewards: ' + b + (p && p.cap ? ' (up to $' + p.cap + ')' : b === 'free' ? ' ($0)' : ''); }
+function pipeHTML() {
+  var waiting = shownSurveys().filter(function (s) { return !s.hasGame; }), fresh = waiting.filter(function (s) { return !s.taken && s.file; });
+  var held = heldGames(), sent = shownCouples().filter(function (c) { return !c.hold; });
+  return '<div class="pipe">' +
+    '<button type="button" data-tab="surveys" class="' + (waiting.length ? 'on' : '') + '"><b>' + waiting.length + '</b><strong>Waiting for a game</strong><span>' + (fresh.length ? fresh.length + ' new builder file' + (fresh.length === 1 ? '' : 's') + ' to make into games' : waiting.length ? 'Builder files taken — games on the way' : 'Both partners finished; no game yet') + '</span></button>' +
+    '<div class="' + (held.length ? 'go' : '') + '"><b>' + held.length + '</b><strong>Ready to send</strong><span>Made, not emailed yet</span></div>' +
+    '<div><b>' + sent.length + '</b><strong>Sent</strong><span>Each partner has their own link</span></div></div>' +
+    (waiting.length ? '<div class="row" style="margin-top:10px"><button class="btn sm' + (fresh.length ? ' primary' : '') + '" id="getFiles">⬇︎ ' + (fresh.length ? 'Download the ' + fresh.length + ' new builder file' + (fresh.length === 1 ? '' : 's') : 'Download all ' + waiting.length + ' waiting builder file' + (waiting.length === 1 ? '' : 's') + ' again') + '</button><span class="muted small">For ChatGPT: drop them into the Game Builder GPT.</span></div>' : '');
+}
+function readyHTML() {
+  var held = heldGames();
+  if (!held.length) return sendReport ? '<div class="card">' + sendReportHTML() + '</div>' : '';
+  var go = held.filter(sendable), mails = go.reduce(function (n, c) { return n + emailCount(c); }, 0), left = Math.max(0, DAILY - usedToday());
+  var h = '<section class="card ready" id="ready"><div class="kicker">Ready to send</div><h2 style="margin:4px 0 4px">' + held.length + ' game' + (held.length === 1 ? '' : 's') + ' waiting for one press</h2>' +
+    '<p class="muted small" style="margin-top:0">Nobody here has been emailed. Test them, change a target, leave a note for the team or hold one back. Then press <b>Send all</b>. Held-back games stay here.</p>';
+  if (sendReport) h += sendReportHTML();
+  h += held.map(readyRow).join('');
+  h += '<div class="sendbar"><div class="small muted" style="max-width:420px">' + (mailReady === false ? '<b style="color:var(--red)">Email isn’t set up on this server.</b> Open each game below and copy the links instead.' :
+      go.length ? 'Sends <b>' + mails + ' email' + (mails === 1 ? '' : 's') + '</b> to <b>' + go.length + ' couple' + (go.length === 1 ? '' : 's') + '</b>, each partner only their own link. About ' + usedToday() + ' of the ' + DAILY + ' emails a day are used today' + (mails > left - 4 ? ' — <b>not all fit today</b>; the rest stay here to send tomorrow.' : '.') : 'Every game here is held back or has no email.') + '</div>' +
+    '<button class="btn dark big" id="sendAll"' + (go.length && mailReady !== false && !sending ? '' : ' disabled') + '>' + (sending ? 'Sending…' : '✉️ Send all ' + go.length + ' game' + (go.length === 1 ? '' : 's')) + '</button></div>' +
+    '<div id="sendProg" class="' + (sending ? '' : 'hidden') + '"><div class="prog"><i></i></div><p class="small muted" style="margin:6px 0 0" id="sendTxt"></p></div>';
+  return h + '</section>';
+}
+function readyRow(c) {
+  var em = c.emails || {}, miss = ['partner_a', 'partner_b'].filter(function (s) { return !em[s]; });
+  var failed = ['partner_a', 'partner_b'].filter(function (s) { return c.invites && c.invites[s] && !c.invites[s].ok; });
+  var notes = c.notes || [];
+  return '<div class="rrow' + (c.hold.wait ? ' wait' : '') + '" id="r-' + c.id + '"><div class="row" style="justify-content:space-between;align-items:flex-start"><div><h3>' + esc(c.names.partner_a) + ' &amp; ' + esc(c.names.partner_b) + '</h3><div class="muted small">' + esc(wkDate(c.program)) + ' · ' + esc(c.title) + ' · added ' + esc(when(c.hold.at)) + (c.hold.by ? ' by ' + esc(c.hold.by) : '') + '</div></div>' +
+    (c.hold.wait ? '<span class="pill bad">Held back' + (c.hold.waitBy ? ' by ' + esc(c.hold.waitBy) : '') + '</span>' : '<span class="pill ok">Goes out with Send all</span>') + '</div>' +
+    '<div class="meta"><span class="pill">' + esc(targetText(c)) + '</span><span class="pill">' + esc(budgetText(c)) + '</span>' +
+      (miss.length === 2 ? '<span class="pill bad">No emails — copy the links instead</span>' : miss.length ? '<span class="pill bad">No email for ' + esc(c.names[miss[0]]) + '</span>' : '<span class="pill ok">Both emails on file</span>') +
+      (failed.length ? '<span class="pill bad">Last email to ' + esc(c.names[failed[0]]) + ' failed</span>' : '') +
+      (notes.length ? '<span class="pill">💬 ' + notes.length + ' note' + (notes.length === 1 ? '' : 's') + '</span>' : '') + '</div>' +
+    '<div class="row"><button class="btn sm" data-test="' + c.id + '">Test it</button><button class="btn sm" data-box="' + c.id + ':notes">💬 Notes' + (notes.length ? ' (' + notes.length + ')' : '') + '</button><button class="btn sm" data-box="' + c.id + ':edit">Target &amp; rewards</button>' +
+      (c.hold.wait ? '<button class="btn sm primary" data-hold="' + c.id + ':go">Include in Send all</button>' : '<button class="btn sm" data-hold="' + c.id + ':wait">Hold back</button>') +
+      '<button class="btn sm" data-box="' + c.id + ':more">More</button></div>' +
+    (openBox[c.id + ':notes'] ? '<div class="rbox">' + (notes.length ? notes.map(function (n) { return '<div class="note"><small>' + esc(n.who || 'Team') + ' · ' + esc(when(n.at)) + '</small><p>' + esc(n.text) + '</p></div>'; }).join('') : '<p class="muted small" style="margin-top:0">No notes yet. Anything the team should talk over before this one goes out?</p>') +
+      '<div class="grid2" style="grid-template-columns:160px 1fr"><input class="input" data-who="' + c.id + '" placeholder="Your name" value="' + esc(me) + '" maxlength="40"><textarea class="input" data-note="' + c.id + '" maxlength="1000" placeholder="e.g. Jacques: let’s lower the target to 45 for them"></textarea></div><div class="row" style="margin-top:8px"><button class="btn sm primary" data-addnote="' + c.id + '">Add note</button></div></div>' : '') +
+    (openBox[c.id + ':edit'] ? '<div class="rbox"><div class="grid2"><div class="field"><label class="f">Target</label><select class="input" data-bs="' + c.id + '"><option value="A+B"' + (c.settings.basis !== 'A' ? ' selected' : '') + '>A or B days</option><option value="A"' + (c.settings.basis === 'A' ? ' selected' : '') + '>A days only</option></select></div><div class="field"><label class="f">Number of days (1–90)</label><input class="input" type="number" min="1" max="90" data-tg="' + c.id + '" value="' + (c.settings.target || 60) + '"></div></div>' +
+      ((c.plans || []).length > 1 ? '<div class="field"><label class="f">Rewards budget</label><select class="input" data-bp="' + c.id + '">' + c.plans.map(function (p) { return '<option value="' + esc(p.id) + '"' + (p.id === c.settings.budget ? ' selected' : '') + '>' + esc(p.id) + (p.cap ? ' — up to $' + p.cap : ' — $0') + '</option>'; }).join('') + '</select><div class="muted small" style="margin-top:4px">Choose a paid plan only if the couple has agreed to it.</div></div>' : '') +
+      '<button class="btn sm primary" data-savetg="' + c.id + '">Save</button></div>' : '') +
+    (openBox[c.id + ':more'] ? '<div class="rbox"><div class="row">' + (pendingSlots(c).length ? '<button class="btn sm" data-sendone="' + c.id + '">Send just this one now</button>' : '') + '<button class="btn sm" data-hold="' + c.id + ':done">The links went out another way — mark as sent</button><button class="btn sm danger" data-remove="' + c.id + '">Remove game</button></div><p class="muted small" style="margin-bottom:0">Emails, links and the weekend are on this couple’s card below.</p></div>' : '') +
+    '</div>';
+}
+function sendReportHTML() {
+  var r = sendReport;
+  return '<div class="rbox rep" style="margin:0 0 12px"><b>' + r.title + '</b><ul style="margin:6px 0 0;padding-left:18px">' + r.lines.map(function (l) { return '<li class="' + (l.ok ? 'ok' : 'no') + '">' + esc(l.text) + '</li>'; }).join('') + '</ul><button class="btn sm" style="margin-top:8px" id="closeSendRep">OK</button></div>';
+}
+function reportHTML() {
+  var r = dropReport, added = r.items.filter(function (x) { return x.state === 'added'; }).length;
+  return '<div class="card rep" style="border-color:var(--sage)"><div class="kicker">' + (r.busy ? 'Adding games…' : 'Dropped ' + r.items.length + ' file' + (r.items.length === 1 ? '' : 's')) + '</div><h3 style="margin:4px 0 6px">' + (r.busy ? 'Reading and checking each file' : added + ' added to Ready to send' + (r.items.length - added ? ' · ' + (r.items.length - added) + ' need a look' : '')) + '</h3><ul style="margin:0;padding-left:18px">' +
+    r.items.map(function (x, i) {
+      var cls = x.state === 'added' ? 'ok' : x.state === 'reading' ? '' : 'no';
+      return '<li class="' + cls + '"><b>' + esc(x.name) + '</b> — ' + esc(x.msg || 'checking…') + (x.state === 'look' && x.game ? ' <button class="btn sm" data-lookup="' + i + '">Set it up by hand</button>' : '') + '</li>';
+    }).join('') + '</ul>' + (r.busy ? '' : '<button class="btn sm" style="margin-top:10px" id="closeRep">OK</button>') + '</div>';
+}
 /** Every partner's personal link, grouped by couple, ready to paste into notes. */
 function allLinks() {
   return 'ONE in Marriage — game links' + (weekend ? ' — ' + wkDate(weekend) : '') + '\nEach link logs in as that person. Send each person only their own.\n\n' +
@@ -349,33 +458,156 @@ function matchSurvey(g) {
   });
   return hit ? { s: hit, flip: flip, how: how } : null;
 }
-function readGame(f, say) {
-  if (!f) return;
-  if (!/\.json$/i.test(f.name) && f.type !== 'application/json') return say('That’s not the game file. Drop the .json the game creator made (not the .md, .pdf or .zip).');
-  var rd = new FileReader();
-  rd.onload = function () {
-    var g; try { g = JSON.parse(rd.result); } catch (e) { return say('That file isn’t valid JSON.'); }
-    if (['1.0.0', '2.0.0', '2.1.0', '2.2.0'].indexOf(g.schema_version) < 0) return say('This game file is version ' + (g.schema_version || '(none)') + '. The site reads versions 1.0.0, 2.0.0, 2.1.0 and 2.2.0. Send the file to Ryan so the game can be updated for it.');
-    if (!Array.isArray(g.missions) || g.missions.length !== 90 || !Array.isArray(g.partners) || g.partners.length !== 2) return say('That doesn’t look like a complete 90-day game file.');
-    newGame = g;
-    var m = matchSurvey(g), pa = g.partners[0], pb = g.partners[1];
-    if (m) {
+/** Reads and checks one dropped file. Resolves with the game, rejects with a plain reason. */
+function parseGame(f) {
+  return new Promise(function (ok, no) {
+    if (!f) return no(new Error('No file.'));
+    if (!/\.json$/i.test(f.name) && f.type !== 'application/json') return no(new Error('That’s not a game file. Drop the .json the game creator made (not the .md, .pdf or .zip).'));
+    var rd = new FileReader();
+    rd.onerror = function () { no(new Error('That file couldn’t be read.')); };
+    rd.onload = function () {
+      var g; try { g = JSON.parse(rd.result); } catch (e) { return no(new Error('That file isn’t valid JSON.')); }
+      if (!g || ['1.0.0', '2.0.0', '2.1.0', '2.2.0'].indexOf(g.schema_version) < 0) return no(new Error('This game file is version ' + ((g && g.schema_version) || '(none)') + '. The site reads versions 1.0.0, 2.0.0, 2.1.0 and 2.2.0. Send the file to Ryan so the game can be updated for it.'));
+      if (!Array.isArray(g.missions) || g.missions.length !== 90 || !Array.isArray(g.partners) || g.partners.length !== 2) return no(new Error('That doesn’t look like a complete 90-day game file.'));
+      ok(g);
+    };
+    rd.readAsText(f);
+  });
+}
+/** The old way, by hand: the Set up a game form, filled in from the file and its survey. */
+function openInForm(g) {
+  newGame = g;
+  var m = matchSurvey(g), pa = g.partners[0], pb = g.partners[1];
+  if (m) {
+    var A = m.flip ? m.s.b : m.s.a, B = m.flip ? m.s.a : m.s.b;
+    prefill = { na: A.first || pa.display_name, nb: B.first || pb.display_name, ea: A.email || pa.email || '', eb: B.email || pb.email || '', label: A.first + ' & ' + B.first, program: m.s.program,
+      note: (m.s.hasGame ? '⚠︎ ' : '✓ ') + 'Matched to ' + esc(A.first + ' ' + A.last) + ' &amp; ' + esc(B.first + ' ' + B.last) + ' by their ' + m.how + ' — ' + esc(wkDate(m.s.program)) + '. Names, emails and weekend are filled in.' +
+        (m.s.hasGame ? ' <b>They already have a game for this weekend</b> — this makes a second one.' : ' Check them and press Create.'), warn: m.s.hasGame };
+  } else {
+    prefill = { na: pa.display_name || '', nb: pb.display_name || '', ea: pa.email || '', eb: pb.email || '', label: (pa.display_name || '') + ' & ' + (pb.display_name || ''), program: weekend,
+      note: 'No finished survey has these emails or names, so check the names, emails and weekend before you create it.', warn: true };
+  }
+  tab = 'new'; render(); window.scrollTo(0, 0);
+}
+function readGame(f, say) { parseGame(f).then(openInForm, function (e) { say(e.message); }); }
+/**
+ * One or many dropped game files. A file whose two emails match a finished
+ * survey (and who have no game yet for that weekend) becomes a game straight
+ * away, waiting in Ready to send with nobody emailed: the usual target (A or B
+ * days, 60) and the free rewards plan, both changeable before sending. Anything
+ * else is listed with the reason and a button to set it up by hand. One at a
+ * time, so a slow connection never sends them all at once.
+ */
+function dropFiles(list) {
+  var files = [].slice.call(list || []);
+  if (!files.length) return;
+  if (dropReport && dropReport.busy) return toast('Still adding the last files — one moment.');
+  dropReport = { busy: true, items: files.map(function (f) { return { name: f.name, state: 'reading' }; }) };
+  tab = 'games'; justMade = null; render(); window.scrollTo(0, 0);
+  var i = 0, lone = files.length === 1;
+  (function next() {
+    if (i >= files.length) { dropReport.busy = false; return load(); }
+    var it = dropReport.items[i], f = files[i]; i++;
+    var done = function (state, msg, game) { it.state = state; it.msg = msg; it.game = game || null; render(); next(); };
+    parseGame(f).then(function (g) {
+      var m = matchSurvey(g);
+      if (!m || m.how !== 'emails') {
+        if (lone) { dropReport = null; return openInForm(g); }
+        return done('look', m ? 'Matched ' + m.s.a.first + ' & ' + m.s.b.first + ' by first names only, not emails — check it by hand.' : 'No finished survey has these two emails.', g);
+      }
+      if (m.s.hasGame) { if (lone) { dropReport = null; return openInForm(g); } return done('look', m.s.a.first + ' & ' + m.s.b.first + ' already have a game for ' + wkDate(m.s.program) + '.', g); }
       var A = m.flip ? m.s.b : m.s.a, B = m.flip ? m.s.a : m.s.b;
-      prefill = { na: A.first || pa.display_name, nb: B.first || pb.display_name, ea: A.email || pa.email || '', eb: B.email || pb.email || '', label: A.first + ' & ' + B.first, program: m.s.program,
-        note: (m.s.hasGame ? '⚠︎ ' : '✓ ') + 'Matched to ' + esc(A.first + ' ' + A.last) + ' &amp; ' + esc(B.first + ' ' + B.last) + ' by their ' + m.how + ' — ' + esc(wkDate(m.s.program)) + '. Names, emails and weekend are filled in.' +
-          (m.s.hasGame ? ' <b>They already have a game for this weekend</b> — this makes a second one.' : ' Check them and press Create.'), warn: m.s.hasGame };
-    } else {
-      prefill = { na: pa.display_name || '', nb: pb.display_name || '', ea: pa.email || '', eb: pb.email || '', label: (pa.display_name || '') + ' & ' + (pb.display_name || ''), program: weekend,
-        note: 'No finished survey has these emails or names, so check the names, emails and weekend before you create it.', warn: true };
+      api({ action: 'admin_create', hold: true, who: me, program: m.s.program, names: { partner_a: A.first, partner_b: B.first }, emails: { partner_a: A.email, partner_b: B.email },
+        send: false, game: g, basis: 'A+B', target: 60, budget: 'free' }).then(function (r) {
+        if (!r.ok) return done('look', r.error, g);
+        m.s.hasGame = true; couples.unshift(r.couple);
+        done('added', A.first + ' & ' + B.first + ' · ' + wkDate(m.s.program) + ' · ' + g.title + ' — in Ready to send.');
+      });
+    }, function (e) { done('bad', e.message); });
+  })();
+}
+/** Sends every game in Ready to send that isn't held back, one couple at a time, within today's email allowance. */
+function sendAll() {
+  if (sending) return;
+  var go = heldGames().filter(sendable), left = DAILY - usedToday() - 4, list = [], n = 0;
+  go.forEach(function (c) { if (n + emailCount(c) <= left) { list.push(c); n += emailCount(c); } });
+  if (!list.length) return toast('Today’s email allowance is used up. These stay in Ready to send — press again tomorrow.');
+  var names = list.map(function (c) { return '• ' + c.names.partner_a + ' & ' + c.names.partner_b; }).join('\n');
+  if (!confirm('Email ' + list.length + ' couple' + (list.length === 1 ? '' : 's') + ' their game links now? (' + n + ' email' + (n === 1 ? '' : 's') + ')\n\n' + names + (list.length < go.length ? '\n\n' + (go.length - list.length) + ' more won’t fit in today’s emails — they stay in Ready to send for tomorrow.' : ''))) return;
+  sending = true; sendReport = null; render();
+  var i = 0, lines = [], sentN = 0;
+  var bar = function () { var p = $('#sendProg'); if (!p) return; p.classList.remove('hidden'); p.querySelector('i').style.width = Math.round(i / list.length * 100) + '%'; $('#sendTxt').textContent = i < list.length ? 'Sending ' + (i + 1) + ' of ' + list.length + ': ' + list[i].names.partner_a + ' & ' + list[i].names.partner_b + '…' : 'Done.'; };
+  (function next() {
+    bar();
+    if (i >= list.length) {
+      sending = false;
+      sendReport = { title: sentN + ' of ' + list.length + ' couple' + (list.length === 1 ? '' : 's') + ' emailed', lines: lines };
+      return load();
     }
-    tab = 'new'; render(); window.scrollTo(0, 0);
-  };
-  rd.readAsText(f);
+    var c = list[i], slots = pendingSlots(c), who = c.names.partner_a + ' & ' + c.names.partner_b;
+    api({ action: 'admin_invite', id: c.id, slots: slots, onlyHeld: true }).then(function (r) {
+      i++;
+      if (!r.ok) lines.push({ ok: false, text: who + ': ' + r.error });
+      else if (r.skipped) lines.push({ ok: true, text: who + ': already sent by someone else — skipped.' });
+      else {
+        var bad = slots.filter(function (s) { return !(r.sent[s] && r.sent[s].ok); });
+        if (bad.length) lines.push({ ok: false, text: who + ': ' + r.sent[bad[0]].error + ' It stays in Ready to send.' });
+        else { sentN++; lines.push({ ok: true, text: who + ': ' + (slots.length === 2 ? 'both emailed.' : c.names[slots[0]] + ' emailed.') }); }
+      }
+      next();
+    });
+  })();
+}
+/** Every waiting couple's game builder file, one download after another (the browser may ask once to allow several). */
+function getFiles() {
+  var waiting = shownSurveys().filter(function (s) { return !s.hasGame && s.file; }), fresh = waiting.filter(function (s) { return !s.taken; });
+  var list = fresh.length ? fresh : waiting, i = 0;
+  if (!list.length) return;
+  toast('Downloading ' + list.length + ' builder file' + (list.length === 1 ? '' : 's') + '…');
+  (function next() {
+    if (i >= list.length) { toast(list.length + ' builder file' + (list.length === 1 ? '' : 's') + ' downloaded — drop them into the Game Builder GPT.'); return load(); }
+    var s = list[i++];
+    getFile(surveys.indexOf(s)).then(function (r) { download(r.name, r.text); setTimeout(next, 700); }, function (e) { toast(e.message); setTimeout(next, 700); });
+  })();
 }
 
 /* ---------- wiring ---------- */
 function wire() {
   $$('[data-tab]').forEach(function (b) { b.onclick = function () { tab = b.getAttribute('data-tab'); if (tab !== 'new') { prefill = null; } render(); }; });
+  if ($('#getFiles')) $('#getFiles').onclick = getFiles;
+  if ($('#sendAll')) $('#sendAll').onclick = sendAll;
+  if ($('#closeRep')) $('#closeRep').onclick = function () { dropReport = null; render(); };
+  if ($('#closeSendRep')) $('#closeSendRep').onclick = function () { sendReport = null; render(); };
+  $$('[data-lookup]').forEach(function (b) { b.onclick = function () { var it = dropReport.items[+b.getAttribute('data-lookup')]; if (it && it.game) openInForm(it.game); }; });
+  $$('[data-box]').forEach(function (b) { b.onclick = function () { var k = b.getAttribute('data-box'); openBox[k] = !openBox[k]; render(); var el = document.getElementById('r-' + k.split(':')[0]); if (el && openBox[k]) { var t = el.querySelector('textarea'); if (t && /notes$/.test(k)) t.focus(); } }; });
+  $$('[data-hold]').forEach(function (b) { b.onclick = function () {
+    var p = b.getAttribute('data-hold').split(':'), c = find(p[0]);
+    if (p[1] === 'done' && !confirm('Mark ' + c.names.partner_a + ' & ' + c.names.partner_b + ' as sent? Nobody is emailed — use this only if they already have their links.')) return;
+    b.disabled = true;
+    api({ action: 'admin_hold', id: p[0], do: p[1], who: me }).then(function (r) { b.disabled = false; if (!r.ok) return toast(r.error); toast(p[1] === 'wait' ? 'Held back — Send all will skip it.' : p[1] === 'go' ? 'Included in Send all.' : 'Marked as sent.'); load(); });
+  }; });
+  $$('[data-addnote]').forEach(function (b) { b.onclick = function () {
+    var id = b.getAttribute('data-addnote'), t = document.querySelector('[data-note="' + id + '"]'), w = document.querySelector('[data-who="' + id + '"]');
+    if (!t.value.trim()) return t.focus();
+    if (w && w.value.trim()) setMe(w.value);
+    b.disabled = true;
+    api({ action: 'admin_note', id: id, text: t.value, who: me }).then(function (r) { b.disabled = false; if (!r.ok) return toast(r.error); toast('Note added.'); load(); });
+  }; });
+  $$('[data-savetg]').forEach(function (b) { b.onclick = function () {
+    var id = b.getAttribute('data-savetg'), bp = document.querySelector('[data-bp="' + id + '"]'), tg = +document.querySelector('[data-tg="' + id + '"]').value;
+    if (!(tg >= 1 && tg <= 90)) return toast('Choose a number of days from 1 to 90.');
+    var body = { action: 'admin_update', id: id, basis: document.querySelector('[data-bs="' + id + '"]').value, target: tg };
+    if (bp) body.budget = bp.value;
+    b.disabled = true;
+    api(body).then(function (r) { b.disabled = false; if (!r.ok) return toast(r.error); openBox[id + ':edit'] = false; toast('Saved.'); load(); });
+  }; });
+  $$('[data-sendone]').forEach(function (b) { b.onclick = function () {
+    var c = find(b.getAttribute('data-sendone')), slots = pendingSlots(c);
+    if (!slots.length) return toast('Everyone with an email already has theirs.');
+    if (!confirm('Email ' + c.names.partner_a + ' & ' + c.names.partner_b + ' their links now?')) return;
+    b.disabled = true;
+    api({ action: 'admin_invite', id: c.id, slots: slots, onlyHeld: true }).then(function (r) { b.disabled = false; if (!r.ok) return toast(r.error); if (r.skipped) toast('Someone already sent this one.'); else afterSend(r, c.names.partner_a + ' & ' + c.names.partner_b); load(); });
+  }; });
   $('#testStarter').onclick = function () { startTest(null, { partner_a: 'Alex', partner_b: 'Jordan' }, { basis: 'A+B', target: 60 }); };
   $$('[data-sfile]').forEach(function (b) { b.onclick = function () { getFile(+b.getAttribute('data-sfile')).then(function (r) { download(r.name, r.text); }, function (e) { toast(e.message); }); }; });
   $$('[data-allinfo]').forEach(function (b) { b.onclick = function () {
@@ -386,12 +618,12 @@ function wire() {
   $$('[data-setup]').forEach(function (b) { b.onclick = function () { var s = surveys[+b.getAttribute('data-setup')]; prefill = { na: s.a.first, nb: s.b.first, ea: s.a.email, eb: s.b.email, label: s.a.first + ' & ' + s.b.first, program: s.program }; newGame = null; tab = 'new'; render(); window.scrollTo(0, 0); }; });
   $$('[name=gm]').forEach(function (r) { r.onchange = function () { $('#fileBox').classList.toggle('hidden', !(r.value === 'file' && r.checked)); if (r.value === 'builtin' && r.checked && newGame) { newGame = null; render(); } }; });
   if ($('#gf')) $('#gf').onchange = function () { readGame(this.files[0], function (m) { $('#gInfo').textContent = m; }); };
-  if ($('#dropFile')) $('#dropFile').onchange = function () { readGame(this.files[0], toast); this.value = ''; };
+  if ($('#dropFile')) $('#dropFile').onchange = function () { var f = [].slice.call(this.files); this.value = ''; dropFiles(f); };
   var dz = $('#drop');
   if (dz) {
     dz.ondragover = function (e) { e.preventDefault(); dz.classList.add('over'); };
     dz.ondragleave = function () { dz.classList.remove('over'); };
-    dz.ondrop = function (e) { e.preventDefault(); dz.classList.remove('over'); readGame(e.dataTransfer.files[0], toast); };
+    dz.ondrop = function (e) { e.preventDefault(); dz.classList.remove('over'); dropFiles(e.dataTransfer.files); };
   }
   if ($('#send') && $('#create')) $('#send').onchange = function () { $('#create').innerHTML = newGame ? (this.checked ? 'Create game &amp; email both' : 'Create the game') : 'Create the game'; };
   if ($('#create')) $('#create').onclick = function () {
