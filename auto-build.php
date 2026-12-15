@@ -406,11 +406,13 @@ function ab_worker($in) {
     $do = (string)($in['do'] ?? ''); $file = (string)($in['file'] ?? '');
     $machine = clip($in['machine'] ?? '', 60); $ver = clip($in['version'] ?? '', 20);
     ab_with(function (&$s) use ($machine, $ver, $do) { $s['worker'] = ['at' => gmdate('c'), 'machine' => $machine, 'version' => $ver, 'did' => $do]; $s['lastTick'] = gmdate('c'); });
-    if ($do === 'hello') { // setup check: the connection and token work
+    if ($do === 'hello') { // setup check: the connection and token work (also the check-in while waiting out a plan limit)
+        if (isset($in['until'])) { $u = clip($in['until'], 80); ab_with(function (&$s) use ($u) { if ($u === '') unset($s['paused']); else $s['paused'] = ['at' => $s['paused']['at'] ?? gmdate('c'), 'until' => $u]; }); }
         $st = ab_read();
         return ['ok' => true, 'enabled' => (bool)$st['enabled'], 'waiting' => count(ab_waiting()), 'queued' => count(array_filter($st['jobs'], function ($j) { return in_array($j['status'], ['queued', 'retry'], true); }))];
     }
-    if ($do === 'next') {
+    if ($do === 'next') { // the computer only asks for work when it isn't waiting out a plan limit
+        ab_with(function (&$s) { unset($s['paused']); });
         ab_queue_new(); ab_pc_tidy();
         $waiting = ab_waiting(); $st = ab_read();
         foreach ($st['jobs'] as $f => $j) if ($j['status'] === 'building' && ($j['engine'] ?? '') === 'pc') {
@@ -426,6 +428,7 @@ function ab_worker($in) {
             if ($today >= AB_PER_DAY) return ['ok' => true, 'job' => null, 'wait' => 'daily limit'];
             $b = ab_builder_text($f);
             $j = ab_job_update($f, function (&$x, &$s) use ($machine) {
+                unset($s['paused']);
                 $x['status'] = 'building'; $x['engine'] = 'pc'; $x['try']++; $x['round'] = 1; $x['started'] = $x['started'] ?: gmdate('c'); $x['beat'] = gmdate('c'); $x['error'] = ''; $x['machine'] = $machine;
                 $s['starts'][] = gmdate('c'); $s['starts'] = array_slice($s['starts'], -50);
                 ab_log($s, 'Brett’s computer started ' . $x['names'] . ' (try ' . $x['try'] . ')');
@@ -443,6 +446,16 @@ function ab_worker($in) {
     }
     if ($j['status'] !== 'building') return ['ok' => true, 'stop' => true];
     if ($do === 'fail') { ab_fail_try($file, 'Brett’s computer: ' . clip($in['reason'] ?? 'the build didn’t finish', 500)); return ['ok' => true]; }
+    if ($do === 'pause') { // his ChatGPT plan hit its usage limit: not a failed game, so the try is given back and the build waits in line
+        $until = clip($in['until'] ?? '', 80);
+        ab_job_update($file, function (&$x, &$s) use ($until) {
+            $x['status'] = 'queued'; $x['try'] = max(0, $x['try'] - 1); $x['error'] = '';
+            if ($s['starts']) array_pop($s['starts']);
+            $s['paused'] = ['at' => gmdate('c'), 'until' => $until];
+            ab_log($s, 'Brett’s ChatGPT plan hit its usage limit during ' . $x['names'] . '. It carries on by itself' . ($until !== '' ? ' after ' . $until : ' later') . '.');
+        });
+        return ['ok' => true];
+    }
     if ($do === 'done') {
         $ok = ab_make_game($j, (string)($in['game'] ?? ''), (string)($in['notes'] ?? ''), (string)($in['status'] ?? ''), (string)($in['gameName'] ?? ''), 'Brett’s computer (ChatGPT)', ((int)($in['round'] ?? 1)) . ' round' . ((int)($in['round'] ?? 1) === 1 ? '' : 's') . ' on his ChatGPT plan');
         $j = ab_read()['jobs'][$file];
@@ -458,7 +471,7 @@ function ab_status() {
         return array_intersect_key($j, array_flip(['file', 'names', 'program', 'status', 'by', 'try', 'round', 'created', 'started', 'updated', 'error', 'cost', 'coupleId']));
     }, $s['jobs']));
     usort($jobs, function ($a, $b) { return strcmp($b['created'], $a['created']); });
-    return ['ok' => true, 'configured' => $cfg['engine'] !== '', 'engine' => $cfg['engine'], 'worker' => $s['worker'] ?? null, 'enabled' => (bool)$s['enabled'], 'since' => $s['since'], 'model' => $cfg['model'],
+    return ['ok' => true, 'configured' => $cfg['engine'] !== '', 'engine' => $cfg['engine'], 'worker' => $s['worker'] ?? null, 'paused' => $s['paused'] ?? null, 'enabled' => (bool)$s['enabled'], 'since' => $s['since'], 'model' => $cfg['model'],
         'cap' => $cfg['cap'], 'spent' => ab_spent($s), 'lastTick' => $s['lastTick'], 'lastCron' => $s['lastCron'], 'jobs' => array_slice($jobs, 0, 60), 'log' => array_slice($s['log'], -12),
         'zips' => count(ab_zips())];
 }
