@@ -59,6 +59,7 @@ function ab_config() {
 }
 const AB_AT_ONCE = 2;        // builds running at the same time
 const AB_PER_DAY = 8;        // new builds started per day
+const AB_PER_DAY_PC = 40;    // on Brett's computer (no cost; his ChatGPT plan's limit pauses it anyway)
 const AB_ROUNDS = 8;         // background rounds per try (a long build continues where it stopped)
 const AB_TRIES = 2;          // tries per couple before it waits for the team
 const AB_MAX_HOURS = 5;      // a try that runs longer than this is stopped
@@ -331,8 +332,11 @@ function ab_make_game($job, $raw, $notes, $status, $gameName, $who, $how) {
 function ab_queue_new() {
     $st = ab_read();
     if (!$st['enabled'] || !$st['since']) return;
-    foreach (ab_waiting() as $file => $s) {
-        $finished = max(strtotime($s['a']['at']) ?: 0, strtotime($s['b']['at']) ?: 0);
+    $w = ab_waiting();
+    $fin = function ($s) { return max(strtotime($s['a']['at']) ?: 0, strtotime($s['b']['at']) ?: 0); };
+    uasort($w, function ($x, $y) use ($fin) { return $fin($x) - $fin($y); }); // first to finish, first in line
+    foreach ($w as $file => $s) {
+        $finished = $fin($s);
         if (!isset($st['jobs'][$file]) && $finished >= strtotime($st['since']))
             ab_with(function (&$x) use ($file, $s) { if (!isset($x['jobs'][$file])) { $x['jobs'][$file] = ab_new_job($s, 'auto'); ab_log($x, 'Queued ' . $x['jobs'][$file]['names'] . ' (survey finished)'); } });
     }
@@ -425,7 +429,7 @@ function ab_worker($in) {
         foreach ($st['jobs'] as $f => $j) {
             if (!in_array($j['status'], ['queued', 'retry'], true)) continue;
             if (!isset($waiting[$f])) { ab_job_update($f, function (&$x) { $x['status'] = 'skipped'; $x['error'] = 'They already have a game (or their survey changed), so no build was needed.'; }); continue; }
-            if ($today >= AB_PER_DAY) return ['ok' => true, 'job' => null, 'wait' => 'daily limit'];
+            if ($today >= AB_PER_DAY_PC) return ['ok' => true, 'job' => null, 'wait' => 'daily limit'];
             $b = ab_builder_text($f);
             $j = ab_job_update($f, function (&$x, &$s) use ($machine) {
                 unset($s['paused']);
