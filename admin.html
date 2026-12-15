@@ -460,12 +460,16 @@ function abHTML() {
       'This month about $' + (+ab.spent).toFixed(2) + ' of the $' + (+ab.cap) + ' limit · last check ' + esc(ago(ab.lastTick))) + '</div></div>' +
     '<div class="row"><button class="btn sm" id="abTick"' + (abBusy ? ' disabled' : '') + '>' + (abBusy ? 'Checking…' : 'Check now') + '</button><button class="btn sm ' + (ab.enabled ? '' : 'primary') + '" id="abToggle">' + (ab.enabled ? 'Turn off' : 'Turn on') + '</button></div></div>';
   if (!pc && ab.zips < 2) h += '<p class="err">Brett’s two skill zips aren’t on the server yet (mission-data → autobuild → skills).</p>';
+  h += '<div class="srow" style="margin-top:8px"><div><b>' + (ab.autoSend ? '✉️ Emails go out by themselves' : '✋ Games wait for you in Ready to send') + '</b><div class="muted small">' + (ab.autoSend
+      ? 'As soon as a couple’s game is built and checked, both partners are emailed their own link. Nobody has to press anything.'
+      : 'A built game waits in Ready to send so the team can look first. Turn this on to email each couple as soon as their game is ready.') + '</div></div>' +
+    '<div class="row"><button class="btn sm' + (ab.autoSend ? '' : ' primary') + '" id="abSend">' + (ab.autoSend ? 'Hold them for me instead' : 'Email them automatically') + '</button></div></div>';
   if (pc && ab.paused) h += '<p class="small" style="margin:8px 0 0;padding:8px 10px;border-radius:8px;background:#fff6e0"><b>⏸ Brett’s ChatGPT plan hit its usage limit</b>' + (ab.paused.until ? ' — it resets ' + esc(ab.paused.until) : '') + '. Nothing is lost: the build carries on by itself after that, from where it stopped. (A higher ChatGPT plan has more room.)</p>';
   if (pc && wkAge > 20 * 60000) h += '<p class="small" style="color:var(--red);margin:8px 0 0"><b>Brett’s computer ' + (wk ? 'hasn’t checked in since ' + esc(when(wk.at)) : 'hasn’t checked in yet') + '.</b> It may be off or asleep. Games wait in line and start when it’s back on.</p>';
   if (!pc && late) h += '<p class="small" style="color:var(--red);margin:8px 0 0"><b>The 5-minute timer isn’t running</b> (last ' + esc(ago(ab.lastCron)) + '). Builds only move while this page is open. Add the cron job in cPanel — see the setup steps.</p>';
   if (show.length) h += show.map(function (j) {
     var live = j.status === 'building' || j.status === 'queued' || j.status === 'retry';
-    return '<div class="srow"><div><b>' + esc(j.names) + '</b> <span class="pill' + (j.status === 'done' ? ' ok' : j.status === 'failed' ? ' bad' : '') + '">' + esc(AB_WORDS[j.status] || j.status) + '</span>' +
+    return '<div class="srow"><div><b>' + esc(j.names) + '</b> <span class="pill' + (j.status === 'done' ? ' ok' : j.status === 'failed' ? ' bad' : '') + '">' + esc(j.status === 'done' && j.sent ? 'Done — emailed to both' : AB_WORDS[j.status] || j.status) + '</span>' +
       '<div class="muted small">' + esc(wkDate(j.program)) + (j.started ? ' · started ' + esc(when(j.started)) : '') + (j.status === 'building' ? ' · round ' + j.round + (j.try > 1 ? ', try ' + j.try : '') : '') + (j.cost ? ' · about $' + (+j.cost).toFixed(2) : '') + (j.status === 'queued' && ab.engine === 'pc' ? (ab.paused ? ' · waits for his ChatGPT plan to reset, then carries on' : ' · starts when Brett’s computer next checks in') : '') + '</div>' +
       (j.error && j.status !== 'done' ? '<div class="small" style="color:var(--red)">' + esc(j.error) + '</div>' : '') + '</div><div class="row">' +
       (live ? '<button class="btn sm" data-abstop="' + esc(j.file) + '">Stop</button>' : '') +
@@ -500,8 +504,13 @@ function wireAb() {
   if ($('#abTick')) $('#abTick').onclick = function () { abTick(false); };
   if ($('#abToggle')) $('#abToggle').onclick = function () {
     var on = !ab.enabled;
-    if (on && !confirm('Turn on auto-build? From now on, each couple who finishes the survey gets their game built by ChatGPT (about an hour, ' + (ab.engine === 'pc' ? 'on Brett’s computer' : 'paid from the OpenAI account') + ') and it waits in Ready to send. Nobody is emailed until you press Send.')) return;
+    if (on && !confirm('Turn on auto-build? From now on, each couple who finishes the survey gets their game built by ChatGPT (' + (ab.engine === 'pc' ? 'on Brett’s computer, several at once' : 'paid from the OpenAI account') + '). ' + (ab.autoSend ? 'As soon as each game passes its checks, both partners are emailed their link.' : 'It waits in Ready to send. Nobody is emailed until you press Send.'))) return;
     api({ action: 'admin_autobuild', do: on ? 'on' : 'off' }).then(function (r) { if (!r.ok) return toast(r.error); abSet(r); abPaint(); toast(on ? 'Auto-build is on.' : 'Auto-build is off. Builds already running will finish.'); });
+  };
+  if ($('#abSend')) $('#abSend').onclick = function () {
+    var on = !ab.autoSend;
+    if (on && !confirm('Email couples automatically? From now on, as soon as a couple’s game is built and passes every check, both partners get their game link by email. Nobody looks at it first. (Games already waiting in Ready to send stay there.)')) return;
+    api({ action: 'admin_autobuild', do: on ? 'sendon' : 'sendoff' }).then(function (r) { if (!r.ok) return toast(r.error); abSet(r); abPaint(); toast(on ? 'Couples will be emailed as soon as their game is built.' : 'New games will wait in Ready to send.'); });
   };
   $$('[data-abbuild]').forEach(function (b) { b.onclick = function () {
     var f = b.getAttribute('data-abbuild'), s = surveys.filter(function (x) { return x.file === f; })[0];

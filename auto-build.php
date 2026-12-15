@@ -60,6 +60,7 @@ function ab_config() {
 const AB_AT_ONCE = 2;        // builds running at the same time
 const AB_PER_DAY = 8;        // new builds started per day
 const AB_PER_DAY_PC = 40;    // on Brett's computer (no cost; his ChatGPT plan's limit pauses it anyway)
+const AB_PC_MAX_SLOTS = 10;  // most builds Brett's computer may run side by side (it asks for its own number, default 5)
 const AB_ROUNDS = 8;         // background rounds per try (a long build continues where it stopped)
 const AB_TRIES = 2;          // tries per couple before it waits for the team
 const AB_MAX_HOURS = 5;      // a try that runs longer than this is stopped
@@ -325,7 +326,22 @@ function ab_make_game($job, $raw, $notes, $status, $gameName, $who, $how) {
         ab_fail_try($file, 'The finished game didn\'t pass the site\'s checks: ' . $e->getMessage());
         return false;
     }
-    ab_job_update($file, function (&$j, &$s) use ($c) { $j['status'] = 'done'; $j['coupleId'] = $c['id']; $j['error'] = ''; ab_log($s, 'Done: ' . $j['names'] . ' is in Ready to send.'); });
+    $sent = null;
+    if (!empty(ab_read()['autoSend'])) { // the team chose: email each couple as soon as their game is built
+        try {
+            list($cc, $res) = send_invites($c['id'], SLOTS, true);
+            $sent = empty($cc['hold']);
+            $bad = array_filter($res, function ($r) { return empty($r['ok']); });
+            with_couple($c['id'], function (&$x) use ($sent, $bad) {
+                $x['notes'][] = ['who' => 'Auto-send', 'at' => gmdate('c'), 'text' => $sent ? 'Emailed both partners their game links automatically.'
+                    : 'Tried to email them automatically, but ' . implode(' ', array_map(function ($r) { return $r['error'] ?? 'an email failed.'; }, $bad)) . ' It waits in Ready to send. Press Send there.'];
+            });
+        } catch (Throwable $e) { $sent = false; }
+    }
+    ab_job_update($file, function (&$j, &$s) use ($c, $sent) {
+        $j['status'] = 'done'; $j['coupleId'] = $c['id']; $j['error'] = ''; $j['sent'] = (bool)$sent;
+        ab_log($s, 'Done: ' . $j['names'] . ($sent ? ': game built and emailed to both.' : ($sent === false ? ' is in Ready to send (the automatic email didn’t go, press Send there).' : ' is in Ready to send.')));
+    });
     return true;
 }
 /** Couples who finished the survey after auto-build was turned on get a build queued. */
@@ -419,12 +435,18 @@ function ab_worker($in) {
         ab_with(function (&$s) { unset($s['paused']); });
         ab_queue_new(); ab_pc_tidy();
         $waiting = ab_waiting(); $st = ab_read();
+        // Several side by side: the computer says which builds it is running and how many it may run.
+        // A build of this computer that it isn't running (it restarted) is handed back first, to carry on.
+        $running = array_map('strval', array_slice((array)($in['running'] ?? []), 0, AB_PC_MAX_SLOTS));
+        $slots = max(1, min(AB_PC_MAX_SLOTS, (int)($in['slots'] ?? 1)));
+        $mine = 0;
         foreach ($st['jobs'] as $f => $j) if ($j['status'] === 'building' && ($j['engine'] ?? '') === 'pc') {
-            // One at a time. The same computer asking again (it restarted) gets its build back to carry on.
-            if (($j['machine'] ?? '') !== $machine) return ['ok' => true, 'job' => null, 'busy' => $j['names']];
+            if (($j['machine'] ?? '') !== $machine) return ['ok' => true, 'job' => null, 'busy' => $j['names']]; // another computer is building
+            if (in_array((string)$f, $running, true)) { $mine++; continue; }
             ab_job_update($f, function (&$x) { $x['beat'] = gmdate('c'); });
             return ['ok' => true, 'job' => ab_pc_payload($f, $j)];
         }
+        if ($mine >= $slots) return ['ok' => true, 'job' => null, 'full' => $mine];
         $today = count(array_filter($st['starts'], function ($t) { return substr($t, 0, 10) === gmdate('Y-m-d'); }));
         foreach ($st['jobs'] as $f => $j) {
             if (!in_array($j['status'], ['queued', 'retry'], true)) continue;
@@ -463,7 +485,7 @@ function ab_worker($in) {
     if ($do === 'done') {
         $ok = ab_make_game($j, (string)($in['game'] ?? ''), (string)($in['notes'] ?? ''), (string)($in['status'] ?? ''), (string)($in['gameName'] ?? ''), 'Brett’s computer (ChatGPT)', ((int)($in['round'] ?? 1)) . ' round' . ((int)($in['round'] ?? 1) === 1 ? '' : 's') . ' on his ChatGPT plan');
         $j = ab_read()['jobs'][$file];
-        return ['ok' => true, 'made' => $ok, 'error' => $ok ? '' : $j['error']];
+        return ['ok' => true, 'made' => $ok, 'sent' => !empty($j['sent']), 'error' => $ok ? '' : $j['error']];
     }
     throw new OimFail('Unknown request.');
 }
@@ -472,10 +494,10 @@ function ab_worker($in) {
 function ab_status() {
     $s = ab_read(); $cfg = ab_config();
     $jobs = array_values(array_map(function ($j) {
-        return array_intersect_key($j, array_flip(['file', 'names', 'program', 'status', 'by', 'try', 'round', 'created', 'started', 'updated', 'error', 'cost', 'coupleId']));
+        return array_intersect_key($j, array_flip(['file', 'names', 'program', 'status', 'by', 'try', 'round', 'created', 'started', 'updated', 'error', 'cost', 'coupleId', 'sent']));
     }, $s['jobs']));
     usort($jobs, function ($a, $b) { return strcmp($b['created'], $a['created']); });
-    return ['ok' => true, 'configured' => $cfg['engine'] !== '', 'engine' => $cfg['engine'], 'worker' => $s['worker'] ?? null, 'paused' => $s['paused'] ?? null, 'enabled' => (bool)$s['enabled'], 'since' => $s['since'], 'model' => $cfg['model'],
+    return ['ok' => true, 'configured' => $cfg['engine'] !== '', 'engine' => $cfg['engine'], 'worker' => $s['worker'] ?? null, 'paused' => $s['paused'] ?? null, 'autoSend' => !empty($s['autoSend']), 'enabled' => (bool)$s['enabled'], 'since' => $s['since'], 'model' => $cfg['model'],
         'cap' => $cfg['cap'], 'spent' => ab_spent($s), 'lastTick' => $s['lastTick'], 'lastCron' => $s['lastCron'], 'jobs' => array_slice($jobs, 0, 60), 'log' => array_slice($s['log'], -12),
         'zips' => count(ab_zips())];
 }
@@ -488,6 +510,8 @@ function ab_admin($do, $file = '') {
 function ab_admin_do($do, $file) {
     if ($do === 'on') ab_with(function (&$s) { if (!$s['enabled']) { $s['enabled'] = true; $s['since'] = gmdate('c'); ab_log($s, 'Auto-build turned on.'); } });
     elseif ($do === 'off') ab_with(function (&$s) { $s['enabled'] = false; ab_log($s, 'Auto-build turned off (builds already running finish).'); });
+    elseif ($do === 'sendon') ab_with(function (&$s) { $s['autoSend'] = true; ab_log($s, 'Auto-send turned on: each couple is emailed their game as soon as it is built.'); });
+    elseif ($do === 'sendoff') ab_with(function (&$s) { $s['autoSend'] = false; ab_log($s, 'Auto-send turned off: built games wait in Ready to send.'); });
     elseif ($do === 'build' || $do === 'retry') {
         $w = ab_waiting();
         if (!isset($w[$file])) throw new OimFail('That couple isn\'t waiting for a game (they may have one already).');
