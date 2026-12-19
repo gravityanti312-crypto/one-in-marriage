@@ -344,10 +344,34 @@ function targetFields(c, label) {
     '<button class="btn sm primary" data-savetg="' + c.id + '">' + label + '</button>';
 }
 function shortDate(d) { return new Date(d).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }); }
+function whenAt(d) { return new Date(d).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); }
+/* A mission settled within 10 minutes of the one before (and not a confirmed catch-up): both phones may have tapped Settle. */
+function quickGrades(c) {
+  var l = c.gradeLog || [], out = [];
+  for (var i = 1; i < l.length; i++) { var gap = (new Date(l[i].at) - new Date(l[i - 1].at)) / 1000; if (l[i].day === l[i - 1].day + 1 && gap >= 0 && gap < 600 && !l[i].again) out.push({ day: l[i].day, prev: l[i - 1].day, gap: gap }); }
+  return out;
+}
+function gapText(s) { s = Math.round(s); if (s < 60) return s + ' second' + (s === 1 ? '' : 's'); var m = Math.round(s / 60); return m + ' minute' + (m === 1 ? '' : 's'); }
+function gradeWarn(c) {
+  var q = quickGrades(c); if (!q.length) return '';
+  var last = (c.gradeLog || []).slice(-1)[0], lastQuick = last && q.some(function (x) { return x.day === last.day; });
+  return '<div class="slot" style="margin-top:12px;border-color:var(--red);background:#fbeee9"><b>⚠️ A mission may have locked by mistake</b><div class="small" style="margin-top:4px">' +
+    q.map(function (x) { return 'Mission ' + x.day + ' was settled ' + gapText(x.gap) + ' after Mission ' + x.prev + '.'; }).join(' ') +
+    ' That usually means both phones tapped Settle the same night. Ask them; if they didn’t mean to grade it yet, unlock it so they can play it.</div>' +
+    (lastQuick ? '<div class="row" style="margin-top:8px"><button class="btn sm" data-ungrade="' + c.id + ':' + last.day + '">Unlock Mission ' + last.day + '</button></div>' : '<div class="muted small" style="margin-top:6px">See More → Grades.</div>') + '</div>';
+}
+function gradesBlock(c) {
+  var l = c.gradeLog || []; if (!l.length) return '';
+  var quick = quickGrades(c).map(function (x) { return x.day; }), shown = l.slice(-12).reverse(), last = l[l.length - 1];
+  return '<div class="slot" style="margin-top:14px"><b>Grades</b><div class="muted small" style="margin-bottom:6px">Newest first' + (l.length > 12 ? ' · last 12 of ' + l.length : '') + '. ⚠️ = settled within 10 minutes of the mission before.</div>' +
+    shown.map(function (g) { return '<div class="small" style="padding:3px 0">' + (quick.indexOf(g.day) >= 0 ? '⚠️ ' : '') + '<b style="display:inline">Mission ' + g.day + ' · ' + esc(g.grade) + '</b> <span class="muted">· ' + esc(whenAt(g.at)) + (g.by ? ' · ' + esc(g.by) : '') + (g.again ? ' · catch-up' : '') + '</span></div>'; }).join('') +
+    '<div class="row" style="margin-top:8px"><button class="btn sm" data-ungrade="' + c.id + ':' + last.day + '">Unlock Mission ' + last.day + '</button></div>' +
+    '<div class="muted small" style="margin-top:4px">Unlocking takes Mission ' + last.day + ' back to not graded (and clears its reward, if they chose one) so they can play and grade it again. Only the newest one can be unlocked; repeat to go back further.</div></div>';
+}
 function gameCard(c) {
     var begun = c.startDate || c.committed.partner_a || c.committed.partner_b || c.graded;
     return '<div class="card"><div class="row" style="justify-content:space-between"><div><h3>' + esc(c.names.partner_a) + ' &amp; ' + esc(c.names.partner_b) + '</h3><div class="muted small">' + esc(c.title) + (c.settings.target ? ' · target ' + c.settings.target + ' ' + (c.settings.basis === 'A' ? 'A' : 'A/B') + ' days' : '') + ' · created ' + esc(shortDate(c.created)) + (c.restarted ? ' · restarted ' + esc(shortDate(c.restarted)) : '') + '</div></div>' + status(c) + '</div>' +
-      slotsHTML(c) +
+      slotsHTML(c) + gradeWarn(c) +
       (function () { var i = surveyFor(c), has = i >= 0 && surveys[i].file; return '<div class="slot" style="margin-top:12px"><b>Everything for ' + esc(c.names.partner_a) + ' &amp; ' + esc(c.names.partner_b) + ' — one file</b><div class="muted small">' +
         (has ? 'Both partners’ survey answers, Section 7, emails, phones, payment, weekend, their game and both personal links.' : 'Emails, phones, payment, weekend, their game and both personal links. <b>Survey answers aren’t in yet</b> — no finished survey from both partners matches this couple.') +
         '</div><div class="row" style="margin-top:8px"><button class="btn primary" data-allinfo="' + c.id + '">⬇︎ Download all their info</button>' +
@@ -355,6 +379,7 @@ function gameCard(c) {
       '<div class="row" style="margin-top:12px"><button class="btn sm" data-test="' + c.id + '">Test mode with this game</button></div>' +
       '<details><summary>More</summary><div class="grid2" style="margin-top:10px"><div class="field"><label class="f">' + esc(c.names.partner_a) + '’s email</label><input class="input" data-em="' + c.id + ':partner_a" type="email" value="' + esc((c.emails || {}).partner_a || '') + '"></div><div class="field"><label class="f">' + esc(c.names.partner_b) + '’s email</label><input class="input" data-em="' + c.id + ':partner_b" type="email" value="' + esc((c.emails || {}).partner_b || '') + '"></div></div>' +
       '<div class="row"><button class="btn sm" data-saveem="' + c.id + '">Save emails</button><button class="btn sm" data-relink="' + c.id + ':partner_a">New link for ' + esc(c.names.partner_a) + '</button><button class="btn sm" data-relink="' + c.id + ':partner_b">New link for ' + esc(c.names.partner_b) + '</button>' + (begun ? '<button class="btn sm" data-restart="' + c.id + '">Restart from Mission 1</button>' : '') + '<button class="btn sm danger" data-remove="' + c.id + '">Remove game</button></div>' +
+      gradesBlock(c) +
       (!c.started && !c.hold ? '<div class="slot" style="margin-top:14px"><b>Target &amp; rewards</b><div class="muted small" style="margin-bottom:8px">You can change these until both partners commit.</div>' + targetFields(c, 'Save target &amp; rewards') + '</div>' : '') +
       (surveyFor(c) >= 0 ? '<p class="small" style="margin:14px 0 0"><b>Weekend:</b> ' + esc(c.program) + ' <span class="muted">— the one they chose on their survey</span></p>' :
       '<div class="grid2" style="margin-top:14px"><div class="field"><label class="f" for="wk-' + c.id + '">Weekend</label><select class="input" id="wk-' + c.id + '" data-wksel="' + c.id + '">' +
@@ -772,6 +797,12 @@ function wire() {
     if (!confirm('Restart ' + c.names.partner_a + ' & ' + c.names.partner_b + '’s game from Mission 1?\n\nThis clears their Day 1, commitments, grades, rewards, souvenirs, agreement and team name. Their links stay the same, so nothing is emailed. They choose Day 1 and commit again.\n\nA copy of their old progress is kept on the server.')) return;
     b.disabled = true;
     api({ action: 'admin_restart', id: c.id }).then(function (r) { b.disabled = false; if (!r.ok) return toast(r.error); if (justMade && justMade.id === c.id) justMade = r.couple; toast('Restarted. Same links — they choose Day 1 and commit again.'); load(); });
+  }; });
+  $$('[data-ungrade]').forEach(function (b) { b.onclick = function () {
+    var p = b.getAttribute('data-ungrade').split(':'), c = find(p[0]), day = +p[1], g = (c.gradeLog || []).filter(function (x) { return x.day === day; })[0];
+    if (!confirm('Unlock Mission ' + day + ' for ' + c.names.partner_a + ' & ' + c.names.partner_b + '?\n\nIt was settled ' + (g ? g.grade + ' ' + whenAt(g.at) + (g.by ? ' by ' + g.by : '') : '') + '. It goes back to not graded, and its reward is cleared if they chose one. Their phones show Mission ' + day + ' again within a minute.')) return;
+    b.disabled = true;
+    api({ action: 'admin_ungrade', id: c.id, day: day, who: me }).then(function (r) { b.disabled = false; if (!r.ok) return toast(r.error); if (justMade && justMade.id === c.id) justMade = r.couple; toast('Mission ' + day + ' unlocked. They can play and grade it again.'); load(); });
   }; });
   $$('[data-remove]').forEach(function (b) { b.onclick = function () { var c = find(b.getAttribute('data-remove')); if (!confirm('Remove ' + c.names.partner_a + ' & ' + c.names.partner_b + '’s game? Their links stop working. Their data is kept on the server.')) return; api({ action: 'admin_remove', id: c.id }).then(function (r) { if (!r.ok) return toast(r.error); if (justMade && justMade.id === c.id) justMade = null; toast('Removed.'); load(); }); }; });
 }

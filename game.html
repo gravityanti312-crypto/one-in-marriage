@@ -479,13 +479,15 @@ else { var sk = sGet(LS, NS + 'oim-mission-key'); if (sk && /^[a-f0-9]{44}$/.tes
 /* Test mode keeps its game for this browser tab; the demo keeps it on the phone between visits. */
 var TS = DEMO ? LS : SS, TPRE = DEMO ? NS + 'oim-demo-' : 'oim-test-', TLABEL = DEMO ? 'Demo' : 'Test mode';
 var S = null, G = BUILTIN, ME = 'partner_a', L = null;
-var ui = { view: MODE === 'player' ? 'loading' : MODE === 'test' ? 'hq' : 'landing', sub: null, missionDay: null, gradePick: null, agreed: false, err: null, editDate: false, ticks: {}, justGraded: null, depth: 0, jDate: null };
+var ui = { view: MODE === 'player' ? 'loading' : MODE === 'test' ? 'hq' : 'landing', sub: null, missionDay: null, gradePick: null, agreed: false, err: null, editDate: false, ticks: {}, justGraded: null, depth: 0, jDate: null, tonightDay: null, catchUp: false };
 
 /* ---------- small helpers ---------- */
 function $(s, r) { return (r || document).querySelector(s); }
 function $$(s, r) { return [].slice.call((r || document).querySelectorAll(s)); }
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 function OTHER() { return ME === 'partner_a' ? 'partner_b' : 'partner_a'; }
+/* Shared steps happen once for both phones. Say so where it matters, so neither partner worries about tapping. */
+function sharedNote(what) { return MODE === 'player' ? '<div class="help shared-note">🔗 Shared with ' + esc(nm(OTHER())) + '’s phone — ' + (what || 'one of you taps this, on either phone.') + '</div>' : ''; }
 function nm(slot) { return (S && S.names && S.names[slot]) || (slot === 'partner_a' ? 'Partner A' : 'Partner B'); }
 function fill(s) { return esc(s).replace(/\{A\}/g, esc(nm('partner_a'))).replace(/\{B\}/g, esc(nm('partner_b'))); }
 function inline(s) { return fill(s).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>'); }
@@ -637,6 +639,11 @@ function act(op, msg) {
   return post({ action: 'act', k: KEY, op: op }).then(function (r) {
     busy = false; document.body.style.cursor = '';
     if (r.state) setState(r.state);
+    if (!r.ok && r.again && op.type === 'grade' && !op.again) {
+      render();
+      if (window.confirm('Mission ' + (op.day - 1) + ' was settled just a moment ago.\n\nSettle Mission ' + op.day + ' as ' + op.grade + ' too? Only do this if you’re catching up on a day you missed.')) { op.again = true; return act(op, msg); }
+      ui.tonightDay = op.day - 1; ui.catchUp = false; render(); return false;
+    }
     if (!r.ok) { toast(r.error); render(); return false; }
     changed(); if (msg) toast(msg); return true;
   });
@@ -837,6 +844,7 @@ function openDay(day) {
 
 /* ---------- render ---------- */
 function render() {
+  if (ui.view !== 'tonight') { ui.tonightDay = null; ui.catchUp = false; }
   var playing = (MODE === 'player' || MODE === 'test') && S && ['landing', 'loading', 'error'].indexOf(ui.view) < 0;
   if (playing && !committed()) ui.view = 'setup';
   if (playing && committed() && ui.view === 'setup') ui.view = 'hq';
@@ -968,6 +976,7 @@ function vHQ() {
       '<div class="row"><span class="status-pill ' + (st.cls === 'new' ? '' : 'ok') + '">' + st.ico + ' ' + esc(st.t) + '</span></div>' +
       '<div class="row" style="margin-top:16px"><button class="btn btn-ink" data-go="mission">' + (S.accepted[d.day] ? 'Open mission' : 'Open the briefing') + '</button>' + (S.accepted[d.day] || S.offDuty.indexOf(d.day) >= 0 ? '<button class="btn btn-line" data-go="tonight">Report back</button>' : '') + '</div></div>';
   }
+  if (MODE === 'player' && !L.seen.twoPhones) h += '<div class="panel" id="twoPhones" style="margin-top:12px"><div class="kicker">📱📱 How your two phones work</div><p style="margin:8px 0 6px">You and ' + esc(nm(OTHER())) + ' see the same game. Accepting a mission, settling the day’s grade and choosing a reward are <b>shared</b>: one of you taps it, on either phone, and it’s done for both. The other phone updates by itself within seconds.</p><p class="muted" style="margin:0 0 12px;font-size:14px">The only thing that’s just yours is your private journal. It stays on your phone.</p><button class="btn btn-line btn-sm" id="twoPhonesOk">Got it</button></div>';
   if (p.pending.length) h += '<button class="panel" data-go="tonight" style="margin-top:12px;width:100%;text-align:left;display:flex;gap:12px;align-items:center;color:inherit"><span style="font-size:28px">🎁</span><span><b>' + p.pending.length + ' reward' + (p.pending.length > 1 ? 's' : '') + ' waiting</b><br><span class="muted">You earned it. Choose it on the Report page.</span></span></button>';
   h += '<div class="sec">' + scorecard() + '</div>';
   if (opps().length) h += '<div class="sec"><div class="opp" style="display:flex;gap:12px;align-items:center"><span style="font-size:30px">🦹</span><div style="flex:1"><span class="kicker">The real opponents</span><b>' + opps().map(function (o) { return esc(o.name); }).join(' · ') + '</b><p>Never each other — always the pattern.</p></div><button class="btn btn-ghost btn-sm" data-opp="">Opponent file</button></div></div>';
@@ -978,7 +987,10 @@ function vHQ() {
   h += '<p class="footer-note">' + (MODE === 'test' ? (DEMO ? 'Demo — everything stays on this phone; nothing is sent anywhere.' : 'Test mode — nothing here reaches any couple.') : 'Signed in on this phone as ' + esc(nm(ME)) + '. Your journal stays on this phone only.') + ' <a href="links.html">All links</a></p>';
   return h;
 }
-function aHQ() { if ($('#nameVillain')) $('#nameVillain').onclick = function () { tool('villain'); }; }
+function aHQ() {
+  if ($('#nameVillain')) $('#nameVillain').onclick = function () { tool('villain'); };
+  if ($('#twoPhonesOk')) $('#twoPhonesOk').onclick = function () { L.seen.twoPhones = 1; saveL(); render(); };
+}
 
 /* ===== SCORECARD: the big grade panel ===== */
 function scorecard() {
@@ -1033,7 +1045,7 @@ function vMission() {
     return h + '<div class="envelope"><span class="classified">CLASSIFIED</span><div class="kicker">Mission ' + esc(m.id || day) + '</div><h1>' + tname(m) + '</h1><p class="brief">' + fill(m.briefing || '') + '</p>' +
       '<p class="muted" style="font-size:14px;margin-top:-6px">About ' + ((m.timing && m.timing.total_minutes) || 15) + ' minutes · ' + esc(m.materials || 'No purchase required') + '</p>' +
       (m.adapted ? '<p class="muted" style="font-size:14px">This mission is showing its complete welcome-first version.</p>' : '') +
-      '<div class="row" style="margin-top:22px"><button class="btn btn-ink fuse" id="acceptM">Accept the mission</button><button class="btn btn-line" id="acceptS">Accept the small version</button></div>' +
+      '<div class="row" style="margin-top:22px"><button class="btn btn-ink fuse" id="acceptM">Accept the mission</button><button class="btn btn-line" id="acceptS">Accept the small version</button></div>' + sharedNote() +
       '<p style="margin:14px 0 0"><button class="linkbtn" id="offBtn">We’re Off Duty today</button> <span class="muted" style="font-size:13px">— no penalty, ever.</span></p></div>';
   }
   if (isCur && off && !a) {
@@ -1117,40 +1129,51 @@ function vTonight() {
   } else if (d.finished) {
     h += '<div class="sec">' + nextButton(90) + '</div>';
   } else {
-    var day = d.day, m = safe(mission(day)), a = S.accepted[day], off = S.offDuty.indexOf(day) >= 0;
-    {
+    var day = d.day, m = safe(mission(day)), a = S.accepted[day], off = S.offDuty.indexOf(day) >= 0, held = ui.tonightDay;
+    if (held && held !== day) { ui.gradePick = null; ui.agreed = false; }
+    if (held && held !== day && S.grades[held] && !ui.catchUp) {
+      var hg = S.grades[held], mine = hg.by === ME;
+      h += '<div class="paper sec" style="text-align:center"><div style="font-size:44px;line-height:1">🔒</div><div class="kicker" style="margin-top:10px">Mission ' + held + ' locked in</div><h2 style="margin:6px 0">' + (mine ? 'You' : esc(nm(hg.by))) + ' settled Mission ' + held + ' as ' + esc(hg.grade) + '.</h2>' +
+        '<p class="muted">' + (mine ? 'It’s saved on both phones.' : 'It’s done for both of you — nothing else to tap for Mission ' + held + '.') + '</p>' +
+        '<div class="row" style="justify-content:center;margin-top:14px"><button class="btn btn-gold" data-go="mission">See Mission ' + day + '</button></div>' +
+        '<p style="margin:14px 0 0;font-size:14px"><button class="linkbtn" id="catchUp">Catching up on a missed day? Grade Mission ' + day + ' now</button></p></div>';
+    } else {
+      ui.tonightDay = day;
       if (!a && !off) h += '<div class="panel sec" style="font-size:14.5px"><b>Mission ' + day + ' wasn\u2019t marked as accepted.</b> <span class="muted">That\u2019s fine \u2014 reporting back still completes it and unlocks the next one. </span><button class="linkbtn" data-go="mission">Read Mission ' + day + '</button></div>';
       var pick = ui.gradePick, ready = pick && ui.agreed;
       h += '<div class="paper sec"><div class="kicker">Mission ' + day + ' · ' + tname(m) + '</div><p style="font-family:var(--serif);font-size:19px;margin:8px 0 16px">' + fill(m.notice_question || 'What helped us feel like a team today?') + '</p>' +
         '<div class="grades">' + GRADES.map(function (g) { return '<button class="gbtn" data-g="' + g[0] + '" aria-pressed="' + (pick === g[0]) + '"><b>' + g[0] + '</b><span>' + esc(g[1]) + '</span></button>'; }).join('') + '</div>' +
         '<label class="check" style="margin-top:16px"><input type="checkbox" id="agree"' + (ui.agreed ? ' checked' : '') + '><span><b>We’re choosing this grade together.</b> <span class="help" style="display:block;margin:2px 0 0">Once settled, Mission ' + day + ' locks and can’t be changed. Nothing is ever deducted.</span></span></label>' +
-        '<button class="btn ' + (ready ? 'btn-ink' : 'btn-line') + ' btn-block" style="margin-top:16px" id="settle"' + (ready ? '' : ' disabled') + '>' + (!pick ? 'Choose a grade above' : !ui.agreed ? 'Tick “We’re choosing this together”' : 'Settle & lock Mission ' + day + ' as ' + pick) + '</button></div>';
+        '<button class="btn ' + (ready ? 'btn-ink' : 'btn-line') + ' btn-block" style="margin-top:16px" id="settle"' + (ready ? '' : ' disabled') + '>' + (!pick ? 'Choose a grade above' : !ui.agreed ? 'Tick “We’re choosing this together”' : 'Settle & lock Mission ' + day + ' as ' + pick) + '</button>' +
+        sharedNote('settle it together on one phone. The other phone updates by itself.') + '</div>';
     }
   }
   if (p.pending.length) {
     var pd = p.pending[0];
-    h += '<div class="sec"><div class="sec-h"><h3>Choose your reward · Mission ' + pd + '</h3><span class="kicker">' + p.pending.length + ' waiting</span></div><p class="muted" style="margin-top:-4px">One shared reward for every A or B day. Tap to see it, then choose.</p><div class="cards">' +
+    h += '<div class="sec"><div class="sec-h"><h3>Choose your reward · Mission ' + pd + '</h3><span class="kicker">' + p.pending.length + ' waiting</span></div><p class="muted" style="margin-top:-4px">One shared reward for every A or B day. Tap to see it, then choose.</p>' + sharedNote('choose it together. One pick counts for both of you.') + '<div class="cards">' +
       rewardChoices().map(function (c) { var s = safe(c); return '<button class="gc" data-claimcard="' + esc(c.id) + '" data-claimday="' + pd + '"><span class="kicker">' + (c.reward && c.reward.funded_only ? 'Funded' : 'Free') + '</span><b>' + tname(s) + '</b><p>' + inline((s.steps || [])[0] || '') + '</p></button>'; }).join('') +
       lockedRewards().map(function (c) { return '<button class="gc locked" data-card="' + esc(c.id) + '"><span class="kicker">🔒 ' + esc(unlockLabel(c)) + '</span><b>' + tname(safe(c)) + '</b><p>You have ' + p.daily + ' so far.</p></button>'; }).join('') + '</div></div>';
   }
   var earned = ledger().filter(function (g) { return !g.redeemedAt; });
   if (earned.length) h += '<div class="sec"><div class="sec-h"><h3>Earned, not yet enjoyed</h3></div><div class="cards">' + earned.map(function (g) { var c = cardById(g.cardId); if (!c) return ''; return '<div class="gc earned"><span class="kicker">' + (KIND[c.kind] || '') + ' · ' + (g.day ? 'Mission ' + g.day : 'unlocked') + '</span><b>' + tname(safe(c)) + '</b><div class="row" style="margin-top:auto"><button class="btn btn-sage btn-sm" data-redeem="' + esc(g.key) + '">We enjoyed it</button><button class="linkbtn" data-card="' + esc(c.id) + '">Details</button></div></div>'; }).join('') + '</div></div>';
-  h += '<div class="panel sec row" style="flex-wrap:nowrap"><span style="font-size:28px">📓</span><div style="flex:1"><b>Private journal</b><div class="muted" style="font-size:14px">Three quiet questions, just for you. Stays on this phone.</div></div><button class="btn btn-ghost btn-sm" data-go="dossier" data-sub="journal">Write</button></div>';
+  h += '<div class="panel sec row" style="flex-wrap:nowrap"><span style="font-size:28px">📓</span><div style="flex:1"><b>Private journal</b><div class="muted" style="font-size:14px">Three quiet questions, just for you. Only on your phone — ' + esc(nm(OTHER())) + ' never sees it.</div></div><button class="btn btn-ghost btn-sm" data-go="dossier" data-sub="journal">Write</button></div>';
   return h;
 }
 function aTonight() {
   $$('.gbtn').forEach(function (b) { b.onclick = function () { ui.gradePick = b.getAttribute('data-g'); render(); }; });
   if ($('#agree')) $('#agree').onchange = function () { ui.agreed = this.checked; render(); };
   if ($('#settle')) $('#settle').onclick = function () {
-    var day = dayInfo().day, g = ui.gradePick; if (!g || !ui.agreed) return;
-    act({ type: 'grade', day: day, grade: g, agreed: true }).then(function (ok) {
+    var day = ui.tonightDay || dayInfo().day, g = ui.gradePick; if (!g || !ui.agreed) return;
+    var op = { type: 'grade', day: day, grade: g, agreed: true }; if (ui.catchUp) op.again = true;
+    act(op).then(function (ok) {
       if (!ok) return;
-      ui.gradePick = null; ui.agreed = false;
+      ui.gradePick = null; ui.agreed = false; ui.catchUp = false;
       if (day >= 90) { ui.justGraded = day; render(); window.scrollTo(0, 0); celebrate('All 90 missions complete!'); return; }
       go('mission'); ui.flash = { day: day, grade: g }; render();
       celebrate('Mission ' + day + ' locked: ' + g + '. Mission ' + (day + 1) + ' unlocked!');
     });
   };
+  if ($('#catchUp')) $('#catchUp').onclick = function () { ui.catchUp = true; ui.tonightDay = dayInfo().day; render(); };
   $$('[data-claimcard]').forEach(function (b) { b.onclick = function () { openCard(b.getAttribute('data-claimcard'), { claimDay: +b.getAttribute('data-claimday') }); }; });
   $$('[data-redeem]').forEach(function (b) { b.onclick = function () { act({ type: 'redeem', key: b.getAttribute('data-redeem') }, 'Enjoyed. Well done, team.'); }; });
 }
@@ -1369,9 +1392,12 @@ function notifyPartner(old) {
   Object.keys(S.grades).forEach(function (d) { if (!old.grades[d] && S.grades[d].by !== ME) celebrate(nm(other) + ' reported back: Mission ' + d + ' graded ' + S.grades[d].grade + '. Next mission unlocked!'); });
   if (S.commits[other] && !(old.commits && old.commits[other])) toast(nm(other) + ' just committed.');
   Object.keys(S.accepted).forEach(function (d) { if (!old.accepted[d] && S.accepted[d].by !== ME) toast(nm(other) + ' accepted Mission ' + d + '.'); });
+  Object.keys(S.claims).forEach(function (d) { if (!old.claims[d] && S.claims[d].by !== ME) { toast(nm(other) + ' chose the reward for Mission ' + d + '.'); } });
 }
+var lastRefresh = 0;
 function refresh() {
   if (MODE !== 'player' || document.hidden || busy || !S) return;
+  lastRefresh = Date.now();
   post({ action: 'load', k: KEY, have: S.gameHash || '' }).then(function (r) {
     if (!r.ok || !r.state || r.state.rev === S.rev || busy) return;
     var old = S; setState(r.state);
@@ -1411,7 +1437,8 @@ function boot() {
     loadL(); adaptToGame();
     ui.view = committed() ? 'hq' : 'setup';
     checkOnce(); checkBadges(); render();
-    setInterval(refresh, 20000);
+    lastRefresh = Date.now();
+    setInterval(function () { if (ui.view === 'tonight' || Date.now() - lastRefresh >= 20000) refresh(); }, 5000);
     document.addEventListener('visibilitychange', function () { if (!document.hidden) refresh(); });
     window.addEventListener('focus', refresh);
   });

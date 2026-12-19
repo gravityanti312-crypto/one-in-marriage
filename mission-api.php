@@ -21,6 +21,8 @@ if (!defined('OIM_LIB')) {
     header('X-Robots-Tag: noindex, nofollow');
 }
 class OimFail extends Exception {}
+/** A grade right after another one: the game asks "catching up?" and sends it again with again=true. */
+class OimAgain extends RuntimeException {}
 function out($a, $code = 200) { http_response_code($code); echo json_encode($a, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES); exit; }
 function fail($msg, $code = 400, $extra = []) { if (defined('OIM_LIB') || !empty($GLOBALS['oim_throw'])) throw new OimFail($msg, $code); out(array_merge(['ok' => false, 'error' => $msg], $extra), $code); }
 
@@ -74,7 +76,7 @@ function with_couple($id, $fn) {
     $c = json_decode((string)stream_get_contents($fh), true);
     if (!is_array($c)) { flock($fh, LOCK_UN); fclose($fh); fail('This game no longer exists.', 404); }
     try { $fn($c); }
-    catch (RuntimeException $e) { flock($fh, LOCK_UN); fclose($fh); fail($e->getMessage(), 409, ['state' => public_state($c)]); }
+    catch (RuntimeException $e) { flock($fh, LOCK_UN); fclose($fh); fail($e->getMessage(), 409, ['state' => public_state($c)] + ($e instanceof OimAgain ? ['again' => true] : [])); }
     $c['rev'] = (int)($c['rev'] ?? 0) + 1;
     $c['updated'] = gmdate('c');
     ftruncate($fh, 0); rewind($fh);
@@ -182,7 +184,15 @@ function apply_op(&$c, $slot, $op) {
                 throw new RuntimeException($who . ' already settled Mission ' . $day . ' as ' . $c['grades'][$day]['grade'] . '.');
             }
             need(!$d['finished'] && $day === $d['day'], 'Only the current mission can be graded.');
-            $c['grades'][$day] = ['grade' => $g, 'at' => $now, 'by' => $slot];
+            // Both phones on "Grade the day": one settles, and the other phone's tap must not lock the next
+            // mission too. A grade within 10 minutes of the last one needs the game's "catching up?" yes.
+            $last = 0;
+            foreach ($c['grades'] as $pg) $last = max($last, strtotime((string)($pg['at'] ?? '')) ?: 0);
+            if (empty($op['again']) && $last && time() - $last < 600) {
+                $pd = max(array_map('intval', array_keys($c['grades'])));
+                throw new OimAgain('Mission ' . $pd . ' was settled just a moment ago, so Mission ' . $day . ' wasn\'t locked. Catching up on a missed day? Reload the page and settle it again.');
+            }
+            $c['grades'][$day] = ['grade' => $g, 'at' => $now, 'by' => $slot] + (!empty($op['again']) ? ['again' => true] : []);
             break;
         case 'claim':
             $day = (int)($op['day'] ?? 0);
@@ -274,7 +284,16 @@ function summary($c) {
         'emails' => obj($c['emails'] ?? []), 'invites' => obj($c['invites'] ?? []),
         // Ready to send: a game made from a dropped file waits here until the team sends it.
         'hold' => !empty($c['hold']) ? $c['hold'] : null, 'sentAt' => $c['sentAt'] ?? null,
-        'notes' => array_values($c['notes'] ?? []), 'plans' => array_values($c['plans'] ?? []), 'restarted' => $c['restarted'] ?? null, 'autobuilt' => $c['autobuilt'] ?? null];
+        'notes' => array_values($c['notes'] ?? []), 'plans' => array_values($c['plans'] ?? []), 'restarted' => $c['restarted'] ?? null, 'autobuilt' => $c['autobuilt'] ?? null,
+        'gradeLog' => grade_log($c)];
+}
+/** Each settled mission, in order: day, grade, when, who (name), and whether it was a confirmed catch-up. */
+function grade_log($c) {
+    $out = [];
+    foreach ($c['grades'] ?? [] as $day => $g) $out[] = ['day' => (int)$day, 'grade' => (string)($g['grade'] ?? ''), 'at' => (string)($g['at'] ?? ''),
+        'by' => (string)($c['names'][$g['by'] ?? ''] ?? ''), 'again' => !empty($g['again'])];
+    usort($out, function ($a, $b) { return $a['day'] - $b['day']; });
+    return $out;
 }
 /** The game's reward budget plans, for choosing one in admin: [{id, cap}] (cap in dollars). */
 function plan_list($g) {
@@ -681,6 +700,23 @@ if (strpos($action, 'admin_') === 0) {
             rename(couple_path($id), md_dir('removed') . "/$id-$stamp.json");
             if (is_file(game_path($id))) rename(game_path($id), md_dir('removed') . "/$id-$stamp-game.json");
             out(['ok' => true]);
+        case 'admin_ungrade':
+            // Undo the latest settled mission (e.g. both phones tapped Settle and the next mission locked by mistake).
+            // Its daily reward goes with it. The couple can grade it again.
+            $id = (string)($in['id'] ?? '');
+            if (!read_couple($id)) fail('That couple was not found.', 404);
+            $day = (int)($in['day'] ?? 0);
+            $c = with_couple($id, function (&$c) use ($day, $in) {
+                need(!empty($c['grades'][$day]), 'Mission ' . $day . ' isn\'t settled.');
+                $max = max(array_map('intval', array_keys($c['grades'])));
+                need($day === $max, 'Unlock Mission ' . $max . ' first. Only the latest settled mission can be unlocked.');
+                $g = $c['grades'][$day]; $cl = $c['claims'][$day] ?? null;
+                unset($c['grades'][$day], $c['claims'][$day], $c['redeemed']['daily:' . $day]);
+                $who = clip($in['who'] ?? '', 40);
+                $u = $c['unlocked'] ?? []; $u[] = ['day' => $day, 'grade' => $g, 'claim' => $cl, 'who' => $who, 'at' => gmdate('c')]; $c['unlocked'] = array_slice($u, -60);
+                $n = $c['notes'] ?? []; $n[] = ['who' => $who, 'text' => 'Unlocked Mission ' . $day . ' (it was settled ' . ($g['grade'] ?? '') . ($cl ? ', and its reward was cleared' : '') . '). They can grade it again.', 'at' => gmdate('c')]; $c['notes'] = array_slice($n, -60);
+            });
+            out(['ok' => true, 'couple' => summary($c)]);
         case 'admin_restart':
             // Back to Mission 1 with the same links: progress is cleared, names, emails, game and settings stay.
             $id = (string)($in['id'] ?? '');
